@@ -37,7 +37,7 @@ class OutboxMigrationTest {
                         'retry reason', 700, NULL, 0
                     )
                     """.trimIndent(),
-                    arrayOf(id, "key-$id", receivedAt),
+                    arrayOf<Any>(id, "key-$id", receivedAt),
                 )
             }
             legacy.version = 1
