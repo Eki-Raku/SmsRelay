@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 78254feb882ca173f5d87faf093a2272f9c0507f
+          ref: 606f7e59646777efbca577656daaedf281e6da9b
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,3 +21,14 @@ jobs:
           name: SmsRelay-0.5.3-for-signing
           path: app/build/outputs/apk/release/*unsigned.apk
           if-no-files-found: error
+  tag-tested-build:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/Eki-Raku/SmsRelay/git/ref/tags/v0.5.3 --jq .object.sha)" = "78254feb882ca173f5d87faf093a2272f9c0507f"
+          gh api --method PATCH repos/Eki-Raku/SmsRelay/git/refs/tags/v0.5.3 -f sha=606f7e59646777efbca577656daaedf281e6da9b -F force=false
