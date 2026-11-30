@@ -1,0 +1,18 @@
+name: Prepare SmsRelay 0.5.3
+on:
+  push:
+    branches: [release/build-0.5.3]
+permissions:
+  contents: read
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 78254feb882ca173f5d87faf093a2272f9c0507f
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create v0.5.3 --verify-tag --draft --title "SmsRelay 0.5.3" --notes-file docs/releases/v0.5.3.md
