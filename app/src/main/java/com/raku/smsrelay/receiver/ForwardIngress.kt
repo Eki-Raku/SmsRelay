@@ -27,7 +27,7 @@ class ForwardIngress(
     private val scheduler: ForwardScheduler,
 ) {
     suspend fun accept(parsed: ParsedSms): IngressDecision {
-        if (!settingsRepository.current().enabled) return IngressDecision.DISABLED
+        if (!settingsRepository.settings.value.enabled) return IngressDecision.DISABLED
 
         val message = ForwardMessageEntity(
             id = UUID.randomUUID().toString(),

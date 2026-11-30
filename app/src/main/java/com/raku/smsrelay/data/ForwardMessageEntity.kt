@@ -6,7 +6,10 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "forward_messages",
-    indices = [Index(value = ["dedupeKey"], unique = true)],
+    indices = [
+        Index(value = ["dedupeKey"], unique = true),
+        Index(value = ["receivedAtEpochMs"], orders = [Index.Order.DESC]),
+    ],
 )
 data class ForwardMessageEntity(
     @PrimaryKey val id: String,

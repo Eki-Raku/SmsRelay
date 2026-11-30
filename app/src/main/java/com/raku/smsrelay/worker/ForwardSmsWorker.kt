@@ -7,6 +7,7 @@ import com.raku.smsrelay.SmsRelayApplication
 import com.raku.smsrelay.data.ForwardStatus
 import com.raku.smsrelay.mail.MailSendResult
 import com.raku.smsrelay.mail.SmtpSettingsPolicy
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -49,6 +50,8 @@ class ForwardSmsWorker(
 
                 is MailSendResult.Retryable -> retryOrFail(messageId, smtpResult.reason)
             }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (_: Exception) {
             retryOrFail(messageId, "发送过程中发生异常")
         }

@@ -8,6 +8,29 @@ import org.junit.Test
 
 class OnboardingModelsTest {
     @Test
+    fun inboxSeparatesRoleFromReadPermissionForEveryPermissionCombination() {
+        for (mask in 0 until (1 shl 7)) {
+            fun granted(bit: Int) = mask and (1 shl bit) != 0
+            val roleHeld = granted(0)
+            val canReadSms = granted(1)
+            val permissions = MessagingPermissionState(
+                canReadSms = canReadSms,
+                canReceiveSms = granted(2),
+                canSendSms = granted(3),
+                canReceiveMms = granted(4),
+                canReceiveWapPush = granted(5),
+                canPostNotifications = granted(6),
+            )
+            val expected = when (roleHeld to canReadSms) {
+                true to true -> null
+                true to false -> SmsInboxBlockReason.READ_PERMISSION
+                else -> SmsInboxBlockReason.DEFAULT_ROLE
+            }
+            assertEquals("permissions=$mask", expected, smsInboxBlockReason(roleHeld, permissions))
+        }
+    }
+
+    @Test
     fun tourUsesFiveOrderedSteps() {
         assertEquals(
             listOf(
@@ -76,5 +99,20 @@ class OnboardingModelsTest {
             "系统短信暂时无法读取，请稍后重试",
             smsReadFailureMessage(IllegalArgumentException("unknown column")),
         )
+    }
+
+    @Test
+    fun permissionStepsOnlyCompleteAfterTheSystemCapabilityIsActuallyGranted() {
+        val denied = MessagingPermissionState.allGranted().copy(
+            canReadSms = false,
+            canPostNotifications = false,
+        )
+
+        assertFalse(OnboardingStep.DEFAULT_SMS.isSatisfiedBy(roleHeld = false, denied))
+        assertFalse(OnboardingStep.SMS_PERMISSIONS.isSatisfiedBy(roleHeld = true, denied))
+        assertFalse(OnboardingStep.NOTIFICATIONS.isSatisfiedBy(roleHeld = true, denied))
+        assertTrue(OnboardingStep.DEFAULT_SMS.isSatisfiedBy(roleHeld = true, MessagingPermissionState.allGranted()))
+        assertTrue(OnboardingStep.SMS_PERMISSIONS.isSatisfiedBy(roleHeld = true, MessagingPermissionState.allGranted()))
+        assertTrue(OnboardingStep.NOTIFICATIONS.isSatisfiedBy(roleHeld = true, MessagingPermissionState.allGranted()))
     }
 }

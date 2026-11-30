@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as SmsRelayApplication).container
@@ -48,19 +49,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val mutableEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events = mutableEvents.asSharedFlow()
+    private var refreshSmsJob: Job? = null
 
     fun saveSettings(
         enabled: Boolean,
         senderEmail: String,
         recipientEmail: String,
         authorizationCode: String,
-    ) {
+    ): Boolean {
         val current = settings.value
         val normalizedSender = SmtpConfig.normalizeQqEmail(senderEmail)
         val normalizedRecipient = SmtpConfig.normalizeRecipientEmail(recipientEmail)
         if (normalizedSender == null || normalizedRecipient == null) {
             mutableEvents.tryEmit("请检查发件和收件邮箱格式")
-            return
+            return false
         }
         if (
             current.hasAuthorizationCode &&
@@ -69,40 +71,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             authorizationCode.isBlank()
         ) {
             mutableEvents.tryEmit("更换发件账号时需要填写对应的新授权码")
-            return
+            return false
         }
-        container.settingsRepository.save(
-            enabled = enabled,
-            senderEmail = senderEmail,
-            recipientEmail = recipientEmail,
-            newAuthorizationCode = authorizationCode,
+        return runCatching {
+            container.settingsRepository.save(
+                enabled = enabled,
+                senderEmail = senderEmail,
+                recipientEmail = recipientEmail,
+                newAuthorizationCode = authorizationCode,
+            )
+        }.fold(
+            onSuccess = {
+                mutableEvents.tryEmit("设置已保存")
+                true
+            },
+            onFailure = {
+                mutableEvents.tryEmit("邮件设置保存失败，请重试")
+                false
+            },
         )
-        mutableEvents.tryEmit("设置已保存")
+    }
+
+    fun setForwardingEnabled(enabled: Boolean) {
+        val accepted = container.settingsRepository.setForwardingEnabled(enabled)
+        mutableEvents.tryEmit(
+            when {
+                !accepted -> "请先完成发件邮箱、收件邮箱和 SMTP 授权码配置"
+                enabled -> "自动转发已开启"
+                else -> "自动转发已暂停"
+            },
+        )
     }
 
     fun refreshSms() {
-        viewModelScope.launch {
+        refreshSmsJob?.cancel()
+        refreshSmsJob = viewModelScope.launch {
             if (!container.smsRoleManager.isHeld()) {
                 mutableConversations.value = emptyList()
                 mutableThreadMessages.value = emptyList()
                 return@launch
             }
-            runCatching { container.systemSmsRepository.conversations() }
+            runCatchingCancellable { container.systemSmsRepository.conversations() }
                 .onSuccess { mutableConversations.value = it }
                 .onFailure { mutableEvents.emit(smsReadFailureMessage(it)) }
             mutableSelectedThreadId.value?.let { threadId ->
-                runCatching { container.systemSmsRepository.messages(threadId) }
-                    .onSuccess { mutableThreadMessages.value = it }
+                runCatchingCancellable { container.systemSmsRepository.messages(threadId) }
+                    .onSuccess {
+                        if (mutableSelectedThreadId.value == threadId) {
+                            mutableThreadMessages.value = it
+                        }
+                    }
             }
         }
     }
 
     fun openConversation(threadId: Long) {
+        if (mutableSelectedThreadId.value != threadId) {
+            mutableThreadMessages.value = emptyList()
+        }
         mutableSelectedThreadId.value = threadId
         viewModelScope.launch {
-            runCatching { container.systemSmsRepository.messages(threadId) }
-                .onSuccess { mutableThreadMessages.value = it }
+            val result = runCatchingCancellable {
+                container.systemSmsRepository.markThreadRead(threadId)
+                container.incomingSmsNotifier.dismiss(threadId)
+                container.systemSmsRepository.messages(threadId)
+            }
+            result.onSuccess {
+                if (mutableSelectedThreadId.value == threadId) {
+                    mutableThreadMessages.value = it
+                }
+            }
                 .onFailure { mutableEvents.emit("无法打开这条短信会话") }
+            if (result.isSuccess) {
+                runCatchingCancellable { container.systemSmsRepository.conversations() }
+                    .onSuccess { conversations -> mutableConversations.value = conversations }
+            }
         }
     }
 
@@ -139,7 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendSms(destination: String, body: String) {
         viewModelScope.launch {
-            when (val result = runCatching {
+            when (val result = runCatchingCancellable {
                 container.smsSendController.send(destination = destination, body = body)
             }.getOrElse { SmsSendRequestResult.Rejected("短信发送失败") }) {
                 is SmsSendRequestResult.Queued -> {
@@ -180,7 +223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendTest() {
+    fun sendTest(onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             val currentSettings: SmtpSettings = settings.value
             if (
@@ -190,6 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 !currentSettings.hasAuthorizationCode
             ) {
                 mutableEvents.emit("请先完成 QQ SMTP 配置并开启转发")
+                onResult(false)
                 return@launch
             }
 
@@ -204,10 +248,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 simLabel = "测试",
                 isTest = true,
             )
-            if (dao.insert(message) != -1L) {
+            val queued = runCatchingCancellable {
+                if (dao.insert(message) == -1L) return@runCatchingCancellable false
                 container.scheduler.enqueue(message.id, replace = true)
+                true
+            }.getOrDefault(false)
+            if (queued) {
                 mutableEvents.emit("测试消息已进入发送队列")
+            } else {
+                mutableEvents.emit("测试消息未能进入发送队列，请重试")
             }
+            onResult(queued)
         }
     }
 }
