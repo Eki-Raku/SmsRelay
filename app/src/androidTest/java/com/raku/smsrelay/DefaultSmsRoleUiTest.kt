@@ -271,7 +271,7 @@ class DefaultSmsRoleUiTest {
 
     @Test
     fun conversationOpensAtTheLatestMessageAndExposesScrollPosition() {
-        val messages = (1L..80L).map { id ->
+        fun messages(count: Int) = (1L..count.toLong()).map { id ->
             SystemSmsMessage(
                 id = id,
                 threadId = 7L,
@@ -283,28 +283,37 @@ class DefaultSmsRoleUiTest {
                 subscriptionId = null,
             )
         }
+        val count = mutableStateOf(1)
         composeRule.setContent {
-            MessagesScreen(
-                conversations = emptyList(),
-                messages = messages,
-                selectedThreadId = 7L,
-                composeRecipient = "10086",
-                hasSmsRole = true,
-                permissions = MessagingPermissionState.allGranted(),
-                requestSmsRole = {},
-                requestSmsPermissions = {},
-                openConversation = {},
-                closeConversation = {},
-                sendSms = { _, _ -> },
-            )
+            androidx.compose.runtime.key(count.value) {
+                MessagesScreen(
+                    conversations = emptyList(),
+                    messages = messages(count.value),
+                    selectedThreadId = 7L,
+                    composeRecipient = "10086",
+                    hasSmsRole = true,
+                    permissions = MessagingPermissionState.allGranted(),
+                    requestSmsRole = {},
+                    requestSmsPermissions = {},
+                    openConversation = {},
+                    closeConversation = {},
+                    sendSms = { _, _ -> },
+                )
+            }
         }
 
-        composeRule.onNodeWithTag("message-80").assertIsDisplayed()
-        composeRule.onNodeWithTag("conversation-message-scroll-indicator").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("conversation-message-list").performScrollToIndex(0)
-        composeRule.onNodeWithTag("message-1").assertIsDisplayed()
-        composeRule.onNodeWithTag("jump-to-latest").assertIsDisplayed()
+        val random = kotlin.random.Random(515)
+        for (size in listOf(1, 2, 80) + List(8) { random.nextInt(90, 500) }) {
+            composeRule.runOnIdle { count.value = size }
+            composeRule.onNodeWithTag("message-$size").assertIsDisplayed()
+            if (size >= 80) {
+                composeRule.onNodeWithTag("conversation-message-scroll-indicator").assertIsDisplayed()
+                composeRule.onNodeWithTag("conversation-message-list").performScrollToIndex(0)
+                composeRule.onNodeWithTag("message-1").assertIsDisplayed()
+                composeRule.onNodeWithTag("jump-to-latest").performClick()
+                composeRule.onNodeWithTag("message-$size").assertIsDisplayed()
+            }
+        }
     }
 
     @Test

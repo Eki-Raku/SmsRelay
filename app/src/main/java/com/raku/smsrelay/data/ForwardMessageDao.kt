@@ -43,7 +43,4 @@ interface ForwardMessageDao {
 
     @Query("UPDATE forward_messages SET status = 'PENDING', lastError = NULL WHERE id = :id")
     suspend fun resetForRetry(id: String)
-
-    @Query("DELETE FROM forward_messages WHERE status = 'SENT' AND sentAtEpochMs < :beforeEpochMs")
-    suspend fun deleteSentBefore(beforeEpochMs: Long): Int
 }

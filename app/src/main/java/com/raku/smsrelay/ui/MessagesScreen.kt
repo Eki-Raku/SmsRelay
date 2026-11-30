@@ -496,9 +496,11 @@ private fun ConversationDetail(
     animatedVisibilityScope: AnimatedVisibilityScope?,
 ) {
     val recipient = messages.firstOrNull()?.address.orEmpty().ifBlank { fallbackRecipient }
-    val displaySender = messages.lastOrNull { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }?.let {
-        SmsPresentationFactory.from(it.address, it.body).displaySender
-    } ?: recipient.ifBlank { "短信会话" }
+    val displaySender = remember(messages, recipient) {
+        messages.lastOrNull { it.type == Telephony.Sms.MESSAGE_TYPE_INBOX }?.let {
+            SmsPresentationFactory.from(it.address, it.body).displaySender
+        } ?: recipient.ifBlank { "短信会话" }
+    }
     var body by rememberSaveable(threadId) { mutableStateOf("") }
     val avatarModifier = Modifier.sharedSenderElement(
         key = "sender-avatar-$threadId",

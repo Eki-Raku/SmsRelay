@@ -8,6 +8,29 @@ import org.junit.Test
 
 class OnboardingModelsTest {
     @Test
+    fun inboxSeparatesRoleFromReadPermissionForEveryPermissionCombination() {
+        for (mask in 0 until (1 shl 7)) {
+            fun granted(bit: Int) = mask and (1 shl bit) != 0
+            val roleHeld = granted(0)
+            val canReadSms = granted(1)
+            val permissions = MessagingPermissionState(
+                canReadSms = canReadSms,
+                canReceiveSms = granted(2),
+                canSendSms = granted(3),
+                canReceiveMms = granted(4),
+                canReceiveWapPush = granted(5),
+                canPostNotifications = granted(6),
+            )
+            val expected = when (roleHeld to canReadSms) {
+                true to true -> null
+                true to false -> SmsInboxBlockReason.READ_PERMISSION
+                else -> SmsInboxBlockReason.DEFAULT_ROLE
+            }
+            assertEquals("permissions=$mask", expected, smsInboxBlockReason(roleHeld, permissions))
+        }
+    }
+
+    @Test
     fun tourUsesFiveOrderedSteps() {
         assertEquals(
             listOf(

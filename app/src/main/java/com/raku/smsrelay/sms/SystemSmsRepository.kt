@@ -10,16 +10,11 @@ import com.raku.smsrelay.receiver.ParsedSms
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class SmsInboxInsert(
-    val uri: Uri,
-    val threadId: Long,
-)
-
 class SystemSmsRepository(context: Context) {
     private val resolver: ContentResolver = context.applicationContext.contentResolver
     private val appContext = context.applicationContext
 
-    suspend fun insertInbox(message: ParsedSms): SmsInboxInsert = withContext(Dispatchers.IO) {
+    suspend fun insertInbox(message: ParsedSms): Long = withContext(Dispatchers.IO) {
         val threadId = Telephony.Threads.getOrCreateThreadId(appContext, message.sender)
         val values = ContentValues().apply {
             put(Telephony.Sms.ADDRESS, message.sender)
@@ -31,10 +26,10 @@ class SystemSmsRepository(context: Context) {
             put(Telephony.Sms.THREAD_ID, threadId)
             message.subscriptionId?.let { put(COLUMN_SUBSCRIPTION_ID, it) }
         }
-        val uri = requireNotNull(resolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)) {
+        requireNotNull(resolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)) {
             "系统短信收件箱写入失败"
         }
-        SmsInboxInsert(uri = uri, threadId = threadId)
+        threadId
     }
 
     suspend fun unreadCount(threadId: Long): Int = withContext(Dispatchers.IO) {
@@ -61,25 +56,24 @@ class SystemSmsRepository(context: Context) {
     }
 
     suspend fun conversations(limit: Int = 200): List<SmsConversation> = withContext(Dispatchers.IO) {
-        val result = LinkedHashMap<Long, SmsConversation>()
+        val seen = HashSet<Long>()
+        val result = ArrayList<SmsConversation>()
         resolver.query(
             Telephony.Sms.CONTENT_URI,
-            MESSAGE_PROJECTION,
+            CONVERSATION_PROJECTION,
             null,
             null,
             "${Telephony.Sms.DATE} DESC",
         )?.use { cursor ->
-            val idIndex = cursor.getColumnIndexOrThrow(Telephony.Sms._ID)
             val threadIndex = cursor.getColumnIndexOrThrow(Telephony.Sms.THREAD_ID)
             val addressIndex = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
             val bodyIndex = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
             val dateIndex = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
             val readIndex = cursor.getColumnIndexOrThrow(Telephony.Sms.READ)
-            while (cursor.moveToNext() && result.size < limit) {
-                cursor.getLong(idIndex)
+            while (result.size < limit && cursor.moveToNext()) {
                 val threadId = cursor.getLong(threadIndex)
-                result.putIfAbsent(
-                    threadId,
+                if (!seen.add(threadId)) continue
+                result.add(
                     SmsConversation(
                         threadId = threadId,
                         address = cursor.getString(addressIndex).orEmpty(),
@@ -90,7 +84,7 @@ class SystemSmsRepository(context: Context) {
                 )
             }
         }
-        result.values.toList()
+        result
     }
 
     suspend fun messages(threadId: Long, limit: Int = 500): List<SystemSmsMessage> =
@@ -111,7 +105,7 @@ class SystemSmsRepository(context: Context) {
                     val typeIndex = cursor.getColumnIndexOrThrow(Telephony.Sms.TYPE)
                     val readIndex = cursor.getColumnIndexOrThrow(Telephony.Sms.READ)
                     val subscriptionIndex = cursor.getColumnIndex(COLUMN_SUBSCRIPTION_ID)
-                    while (cursor.moveToNext() && size < limit) {
+                    while (size < limit && cursor.moveToNext()) {
                         add(
                             SystemSmsMessage(
                                 id = cursor.getLong(idIndex),
@@ -167,14 +161,16 @@ class SystemSmsRepository(context: Context) {
 
     private companion object {
         const val COLUMN_SUBSCRIPTION_ID = "sub_id"
-        val MESSAGE_PROJECTION = arrayOf(
-            Telephony.Sms._ID,
+        val CONVERSATION_PROJECTION = arrayOf(
             Telephony.Sms.THREAD_ID,
             Telephony.Sms.ADDRESS,
             Telephony.Sms.BODY,
             Telephony.Sms.DATE,
-            Telephony.Sms.TYPE,
             Telephony.Sms.READ,
+        )
+        val MESSAGE_PROJECTION = CONVERSATION_PROJECTION + arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.TYPE,
             COLUMN_SUBSCRIPTION_ID,
         )
     }

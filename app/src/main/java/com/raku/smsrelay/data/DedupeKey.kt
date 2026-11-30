@@ -9,11 +9,11 @@ object DedupeKey {
         body: String,
         subscriptionId: Int?,
     ): String {
-        val canonical = listOf(sender, receivedAtEpochMs.toString(), body, subscriptionId?.toString().orEmpty())
-            .joinToString(separator = "\u001F")
+        val subscription = subscriptionId?.toString().orEmpty()
+        val canonical = "$sender\u001F$receivedAtEpochMs\u001F$body\u001F$subscription"
         return MessageDigest.getInstance("SHA-256")
             .digest(canonical.toByteArray(Charsets.UTF_8))
-            .joinToString(separator = "") { byte -> "%02x".format(byte) }
+            .toHexString()
     }
 }
 

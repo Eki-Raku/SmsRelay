@@ -126,7 +126,6 @@ fun SmsRelayNavigationBar(
                             unread = destination == AppDestination.MESSAGES && hasUnreadMessages,
                             onClick = { onSelect(destination) },
                             modifier = Modifier.weight(1f),
-                            showIndicator = false,
                         )
                     }
                 }
@@ -189,7 +188,6 @@ fun SmsRelayNavigationRail(
                             unread = destination == AppDestination.MESSAGES && hasUnreadMessages,
                             onClick = { onSelect(destination) },
                             modifier = Modifier.fillMaxWidth(),
-                            showIndicator = false,
                         )
                     }
                 }
@@ -219,7 +217,6 @@ private fun RelayNavigationItem(
     unread: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showIndicator: Boolean = true,
 ) {
     val haptics = LocalHapticFeedback.current
     val largeText = LocalDensity.current.fontScale >= 1.5f
@@ -242,10 +239,6 @@ private fun RelayNavigationItem(
     Column(
         modifier = modifier
             .height(if (largeText) 88.dp else 64.dp)
-            .then(
-                if (selected && showIndicator) Modifier.testTag("navigation-selection-indicator-${destination.name}")
-                else Modifier,
-            )
             .semantics { contentDescription = destination.label }
             .selectable(
                 selected = selected,
@@ -283,14 +276,7 @@ private fun RelayNavigationItem(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
-        Box(
-            Modifier.padding(top = 2.dp).size(width = 20.dp, height = 2.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                if (showIndicator) SelectionLightPoint()
-            }
-        }
+
     }
 }
 

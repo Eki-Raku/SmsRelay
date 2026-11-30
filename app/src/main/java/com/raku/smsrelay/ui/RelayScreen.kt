@@ -57,20 +57,17 @@ fun RelayScreen(
     val fontScale = LocalDensity.current.fontScale
     val filterHeight = (62f + ((fontScale - 1f).coerceAtLeast(0f) * 28f)).dp
     var filter by rememberSaveable { mutableStateOf(RelayFilter.ALL) }
-    val visible = remember(messages, filter) {
-        messages.filter { message ->
-            when (filter) {
-                RelayFilter.ALL -> true
-                RelayFilter.QUEUED -> message.status in setOf(
-                    ForwardStatus.PENDING,
-                    ForwardStatus.SENDING,
-                    ForwardStatus.RETRY,
-                )
-                RelayFilter.SENT -> message.status == ForwardStatus.SENT
-                RelayFilter.FAILED -> message.status == ForwardStatus.FAILED
+    val groups = remember(messages) {
+        messages.groupBy {
+            when (it.status) {
+                ForwardStatus.PENDING, ForwardStatus.SENDING, ForwardStatus.RETRY -> RelayFilter.QUEUED
+                ForwardStatus.SENT -> RelayFilter.SENT
+                ForwardStatus.FAILED -> RelayFilter.FAILED
+                else -> null
             }
         }
     }
+    val visible = if (filter == RelayFilter.ALL) messages else groups[filter].orEmpty()
     val listState = rememberLazyListState()
     LaunchedEffect(filter) {
         listState.scrollToItem(0)
@@ -120,18 +117,7 @@ fun RelayScreen(
                             RelayFilterItem(
                                 filter = item,
                                 selected = item == filter,
-                                count = messages.count { message ->
-                                    when (item) {
-                                        RelayFilter.ALL -> true
-                                        RelayFilter.QUEUED -> message.status in setOf(
-                                            ForwardStatus.PENDING,
-                                            ForwardStatus.SENDING,
-                                            ForwardStatus.RETRY,
-                                        )
-                                        RelayFilter.SENT -> message.status == ForwardStatus.SENT
-                                        RelayFilter.FAILED -> message.status == ForwardStatus.FAILED
-                                    }
-                                },
+                                count = if (item == RelayFilter.ALL) messages.size else groups[item].orEmpty().size,
                                 onClick = { filter = item },
                                 modifier = Modifier.weight(1f),
                             )
