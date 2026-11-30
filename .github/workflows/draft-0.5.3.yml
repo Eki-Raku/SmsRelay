@@ -15,4 +15,7 @@ jobs:
           ref: 78254feb882ca173f5d87faf093a2272f9c0507f
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v0.5.3 --verify-tag --draft --title "SmsRelay 0.5.3" --notes-file docs/releases/v0.5.3.md
+        run: |
+          test "$(gh api repos/Eki-Raku/SmsRelay/releases/463038531 --jq '[.draft,.tag_name]|@tsv')" = "$(printf 'true\tv0.5.3')"
+          test "$(gh api repos/Eki-Raku/SmsRelay/releases/463035196 --jq .draft)" = true
+          gh api --method DELETE repos/Eki-Raku/SmsRelay/releases/463038531

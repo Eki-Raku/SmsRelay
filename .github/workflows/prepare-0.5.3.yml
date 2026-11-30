@@ -2,6 +2,7 @@ name: Prepare SmsRelay 0.5.3
 on:
   push:
     branches: [release/build-0.5.3]
+    paths: ['app/**']
 permissions:
   contents: read
 jobs:
