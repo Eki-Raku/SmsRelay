@@ -11,7 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import org.fossify.messages.activities.MainActivity
+import com.raku.smsrelay.RelaySettingsActivity
 import org.fossify.messages.R
 
 class FailureNotifier(private val context: Context) {
@@ -30,7 +30,7 @@ class FailureNotifier(private val context: Context) {
             ),
         )
 
-        val intent = Intent(context, MainActivity::class.java)
+        val intent = Intent(context, RelaySettingsActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             context,
             0,

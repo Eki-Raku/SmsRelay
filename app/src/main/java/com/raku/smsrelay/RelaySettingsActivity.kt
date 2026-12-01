@@ -74,7 +74,7 @@ class RelaySettingsActivity : ComponentActivity() {
             runtime.database.forwardMessageDao().observeRecent(25).collect { rows ->
                 history.removeAllViews()
                 for (row in rows) {
-                    history.addView(TextView(this@RelaySettingsActivity).apply { text = row.sender + " · " + row.status })
+                    history.addView(TextView(this@RelaySettingsActivity).apply { text = listOfNotNull(row.sender, row.status, row.lastError).joinToString(" · ") })
                     if (row.status == "FAILED") history.addView(Button(this@RelaySettingsActivity).apply {
                         text = "重新投递"
                         setOnClickListener { lifecycleScope.launch { runtime.retry(row.id) } }
