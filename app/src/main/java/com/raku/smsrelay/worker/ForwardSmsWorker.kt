@@ -22,6 +22,11 @@ class ForwardSmsWorker(
         val message = dao.getById(messageId) ?: return Result.success()
         if (message.status == ForwardStatus.SENT) return Result.success()
 
+        if (sensitiveMessage.containsMatchIn(message.body)) {
+            dao.markFailed(messageId, "已过滤可能含验证码的短信")
+            return Result.success()
+        }
+
         val config = container.settingsRepository.current()
         val configurationError = SmtpSettingsPolicy.configurationError(config)
         if (configurationError != null) {
@@ -71,6 +76,10 @@ class ForwardSmsWorker(
 
     companion object {
         const val KEY_MESSAGE_ID = "message-id"
+        private val sensitiveMessage = Regex(
+            """验证码|校验码|动态码|确认码|安全码|一次性密码|口令|\b(?:otp|code|password|passcode|pin)\b""",
+            RegexOption.IGNORE_CASE,
+        )
         private const val MAX_ATTEMPTS = 8
     }
 }
