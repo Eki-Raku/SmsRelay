@@ -27,11 +27,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run unit tests and build debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+        run: ./gradlew testFossDebugUnitTest assembleFossDebug assembleFossRelease --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: SmsRelay-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/foss/debug/*.apk
           if-no-files-found: error

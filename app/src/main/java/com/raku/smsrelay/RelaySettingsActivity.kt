@@ -1,9 +1,7 @@
 package com.raku.smsrelay
 
-import android.app.Activity
 import android.os.Bundle
 import android.text.InputType
-import android.view.View
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -60,6 +58,16 @@ class RelaySettingsActivity : ComponentActivity() {
         }
         button("发送测试邮件") { lifecycleScope.launch { notice(if (runtime.queueTest()) "已加入队列" else "请检查转发配置") } }
         button("清除授权码并停用转发") { repository.clearAuthorizationCode(); recreate() }
+        panel.addView(CheckBox(this).apply {
+            text = "后台常驻通知"
+            isChecked = state.backgroundResidentEnabled
+            setOnCheckedChangeListener { _, value -> runtime.setBackgroundResident(this@RelaySettingsActivity, value) }
+        })
+        panel.addView(CheckBox(this).apply {
+            text = "开机恢复常驻服务"
+            isChecked = state.autoStartEnabled
+            setOnCheckedChangeListener { _, value -> repository.setAutoStart(value) }
+        })
         label("最近转发记录")
         val history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; panel.addView(this) }
         lifecycleScope.launch {
