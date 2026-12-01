@@ -9,7 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import com.raku.smsrelay.BuildConfig
+import org.fossify.messages.BuildConfig
 import java.util.concurrent.TimeUnit
 
 class ForwardScheduler(context: Context) {

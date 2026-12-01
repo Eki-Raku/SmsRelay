@@ -1,6 +1,12 @@
 plugins {
-    id("com.android.application") version "9.3.0" apply false
-    id("com.android.test") version "9.3.0" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.3.21" apply false
-    id("com.google.devtools.ksp") version "2.3.6" apply false
+    alias(libs.plugins.android).apply(false)
+    alias(libs.plugins.kotlinSerialization).apply(false)
+    alias(libs.plugins.ksp).apply(false)
+    alias(libs.plugins.detekt).apply(false)
+}
+
+tasks.register<Delete>("clean") {
+    delete {
+        rootProject.buildDir
+    }
 }

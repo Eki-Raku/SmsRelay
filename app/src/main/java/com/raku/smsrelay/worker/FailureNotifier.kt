@@ -11,8 +11,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.raku.smsrelay.MainActivity
-import com.raku.smsrelay.R
+import org.fossify.messages.activities.MainActivity
+import org.fossify.messages.R
 
 class FailureNotifier(private val context: Context) {
     fun show(messageId: String) {
