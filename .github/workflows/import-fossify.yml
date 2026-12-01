@@ -1,0 +1,42 @@
+name: Integrate Fossify Messages
+on:
+  push:
+    branches: [integration/fossify-messages]
+    paths: ['integration/**', '.github/workflows/import-fossify.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Messages
+          ref: 60f3557be0cb5d8dfe472f2434a224236eb6620a
+          path: upstream-checkout
+          persist-credentials: false
+      - name: Integrate sources
+        run: |
+          set -euo pipefail
+          mv upstream-checkout "$RUNNER_TEMP/upstream"
+          up="$RUNNER_TEMP/upstream"
+          git worktree add --detach "$RUNNER_TEMP/legacy" b8ba0b124d0e6a9e155192e8eaab6e41f719d7ad
+          cp "$up/README.md" "$up/README-Fossify.md"
+          python integration/bridge.py "$RUNNER_TEMP/legacy" "$up"
+          python integration/integrate.py "$up" "$RUNNER_TEMP/legacy"
+          rsync -a --delete --exclude '/.git' --exclude '/.github' --exclude '/integration' --exclude '/docs/releases' "$up/" ./
+          git config user.name github-actions
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Base SmsRelay on Fossify Messages 1.10.3 and integrate optional SMTP forwarding'
+          git push origin HEAD:integration/fossify-messages
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: ./gradlew :app:testFossDebugUnitTest :app:assembleFossDebug :app:assembleFossRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmsRelay-Fossify-debug
+          path: app/build/outputs/apk/foss/debug/*.apk
