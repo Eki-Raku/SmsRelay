@@ -29,8 +29,9 @@ class RelayRuntime private constructor(context: Context) {
     internal val forwardIngress = ForwardIngress(settingsRepository, database.forwardMessageDao(), scheduler)
 
     suspend fun retry(messageId: String) {
-        database.forwardMessageDao().resetForRetry(messageId)
-        scheduler.enqueue(messageId, replace = true)
+        if (database.forwardMessageDao().resetForRetry(messageId) == 1) {
+            scheduler.enqueue(messageId, retry = true)
+        }
     }
 
     suspend fun queueTest(): Boolean {
@@ -47,7 +48,7 @@ class RelayRuntime private constructor(context: Context) {
             isTest = true,
         )
         if (database.forwardMessageDao().insert(message) == -1L) return false
-        scheduler.enqueue(message.id, replace = true)
+        scheduler.enqueue(message.id)
         return true
     }
 
