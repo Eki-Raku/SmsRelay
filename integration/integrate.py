@@ -11,8 +11,8 @@ sub('gradle.properties','VERSION_NAME=1.10.3','VERSION_NAME=0.6.0')
 sub('gradle.properties','VERSION_CODE=27','VERSION_CODE=11')
 sub('app/build.gradle.kts','applicationId = project.property("APP_ID").toString()', 'applicationId = "com.raku.smsrelay"')
 versions='gradle/libs.versions.toml'
-for k in ['compile','target']:
- sub(versions,f'app-build-{k}SDKVersion = "36"',f'app-build-{k}SDKVersion = "37"')
+for k in ['compileSDKVersion','targetSDK']:
+ sub(versions,f'app-build-{k} = "36"',f'app-build-{k} = "37"')
 sub('app/build.gradle.kts','dependencies {','''dependencies {
     implementation("androidx.work:work-runtime-ktx:2.11.2")
     implementation("org.eclipse.angus:jakarta.mail:2.0.5")
