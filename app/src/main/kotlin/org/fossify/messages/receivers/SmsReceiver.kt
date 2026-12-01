@@ -90,9 +90,6 @@ class SmsReceiver : BroadcastReceiver() {
         status: Int,
         onLocalInsert: () -> Unit
     ) {
-        val photoUri = SimpleContactsHelper(context).getPhotoUriFromPhoneNumber(address)
-        val bitmap = context.getNotificationBitmap(photoUri)
-
         val newMessageId = context.insertNewSMS(
             address = address,
             subject = subject,
@@ -110,8 +107,19 @@ class SmsReceiver : BroadcastReceiver() {
             runCatching { context.insertOrUpdateConversation(conv) }
         }
 
-        val senderName = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
-            context.getNameFromAddress(address, it)
+        // Contacts permission can be revoked independently of the SMS role.
+        val photoUri = try {
+            SimpleContactsHelper(context).getPhotoUriFromPhoneNumber(address)
+        } catch (_: SecurityException) {
+            ""
+        }
+        val bitmap = context.getNotificationBitmap(photoUri)
+        val senderName = try {
+            context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
+                context.getNameFromAddress(address, it)
+            }
+        } catch (_: SecurityException) {
+            address
         }
 
         val participant = SimpleContact(
