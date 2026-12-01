@@ -2,6 +2,7 @@ package com.raku.smsrelay.receiver
 
 import android.content.Intent
 import android.provider.Telephony
+import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 
 data class ParsedSms(
@@ -12,13 +13,13 @@ data class ParsedSms(
 )
 
 object SmsParser {
-    fun parse(intent: Intent): ParsedSms? {
+    fun parse(intent: Intent, decodedParts: Array<SmsMessage>? = null): ParsedSms? {
         if (
             intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION &&
             intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION
         ) return null
 
-        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        val parts = decodedParts ?: Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (parts.isEmpty()) return null
 
         val sender = parts.firstNotNullOfOrNull { it.displayOriginatingAddress }

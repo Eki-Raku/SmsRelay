@@ -1,7 +1,7 @@
 package com.raku.smsrelay.mail
 
 import android.util.Log
-import com.raku.smsrelay.BuildConfig
+import org.fossify.messages.BuildConfig
 import com.raku.smsrelay.data.ForwardMessageEntity
 import com.raku.smsrelay.data.SmtpRuntimeConfig
 import jakarta.mail.AuthenticationFailedException

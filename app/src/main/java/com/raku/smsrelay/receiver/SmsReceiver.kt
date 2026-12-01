@@ -3,7 +3,7 @@ package com.raku.smsrelay.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.raku.smsrelay.SmsRelayApplication
+import com.raku.smsrelay.RelayRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,10 +14,10 @@ class SmsReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val application = context.applicationContext as? SmsRelayApplication ?: return@launch
-                if (application.container.smsRoleManager.isHeld()) return@launch
+                val relay = RelayRuntime.get(context)
+                if (relay.smsRoleManager.isHeld()) return@launch
                 val parsed = SmsParser.parse(intent) ?: return@launch
-                application.container.forwardIngress.accept(parsed)
+                relay.forwardIngress.accept(parsed)
             } finally {
                 pendingResult.finish()
             }

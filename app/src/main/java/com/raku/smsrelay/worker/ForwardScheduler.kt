@@ -9,13 +9,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import com.raku.smsrelay.BuildConfig
+import org.fossify.messages.BuildConfig
 import java.util.concurrent.TimeUnit
 
 class ForwardScheduler(context: Context) {
     private val workManager = WorkManager.getInstance(context.applicationContext)
 
-    fun enqueue(messageId: String, replace: Boolean = false) {
+    fun enqueue(messageId: String, retry: Boolean = false) {
         val constraints = Constraints.Builder().apply {
             if (!BuildConfig.DEBUG) setRequiredNetworkType(NetworkType.CONNECTED)
         }.build()
@@ -28,7 +28,7 @@ class ForwardScheduler(context: Context) {
 
         workManager.enqueueUniqueWork(
             "sms-forward-$messageId",
-            if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+            if (retry) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
             request,
         )
     }
