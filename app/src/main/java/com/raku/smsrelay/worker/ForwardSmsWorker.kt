@@ -20,10 +20,10 @@ class ForwardSmsWorker(
         val container = RelayRuntime.get(applicationContext)
         val dao = container.database.forwardMessageDao()
         val message = dao.getById(messageId) ?: return Result.success()
-        if (message.status == ForwardStatus.SENT) return Result.success()
+        if (message.status == ForwardStatus.SENT || message.status == ForwardStatus.FILTERED) return Result.success()
 
         if (sensitiveMessage.containsMatchIn(message.body)) {
-            dao.markFailed(messageId, "已过滤可能含验证码的短信")
+            dao.markFiltered(messageId, "已过滤可能含验证码的短信")
             return Result.success()
         }
 

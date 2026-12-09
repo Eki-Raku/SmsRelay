@@ -11,3 +11,11 @@ keystore.properties
 fastlane/fastlane.json
 fastlane/report.xml
 .kotlin/
+
+# Local signing material and release evidence
+*.jks
+*.keystore
+**/build/
+/dist/
+/test-results/
+/CHECKSUMS.sha256

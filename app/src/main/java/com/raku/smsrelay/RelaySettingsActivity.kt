@@ -5,7 +5,9 @@ import android.text.InputType
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import com.raku.smsrelay.data.ForwardStatus
 import com.raku.smsrelay.mail.SmtpConfig
+import com.raku.smsrelay.mail.SmtpSettingsPolicy
 import kotlinx.coroutines.launch
 
 class RelaySettingsActivity : ComponentActivity() {
@@ -56,7 +58,22 @@ class RelaySettingsActivity : ComponentActivity() {
                 notice("已保存")
             }
         }
-        button("发送测试邮件") { lifecycleScope.launch { notice(if (runtime.queueTest()) "已加入队列" else "请检查转发配置") } }
+        button("发送测试邮件") {
+            if (SmtpSettingsPolicy.hasUnsavedTestSettings(
+                    repository.settings.value,
+                    enabled.isChecked,
+                    sender.text.toString(),
+                    recipient.text.toString(),
+                    secret.text.toString(),
+                )
+            ) {
+                notice("请先保存设置，再发送测试邮件")
+            } else {
+                lifecycleScope.launch {
+                    notice(if (runtime.queueTest()) "已加入队列" else "请检查转发配置")
+                }
+            }
+        }
         button("清除授权码并停用转发") { repository.clearAuthorizationCode(); recreate() }
         panel.addView(CheckBox(this).apply {
             text = "后台常驻通知"
@@ -74,8 +91,12 @@ class RelaySettingsActivity : ComponentActivity() {
             runtime.database.forwardMessageDao().observeRecent(25).collect { rows ->
                 history.removeAllViews()
                 for (row in rows) {
-                    history.addView(TextView(this@RelaySettingsActivity).apply { text = listOfNotNull(row.sender, row.status, row.lastError).joinToString(" · ") })
-                    if (row.status == "FAILED") history.addView(Button(this@RelaySettingsActivity).apply {
+                    history.addView(TextView(this@RelaySettingsActivity).apply { text = listOfNotNull(
+                        row.sender,
+                        if (row.status == ForwardStatus.FILTERED) null else row.status,
+                        row.lastError,
+                    ).joinToString(" · ") })
+                    if (row.status == ForwardStatus.FAILED) history.addView(Button(this@RelaySettingsActivity).apply {
                         text = "重新投递"
                         setOnClickListener { lifecycleScope.launch { runtime.retry(row.id) } }
                     })

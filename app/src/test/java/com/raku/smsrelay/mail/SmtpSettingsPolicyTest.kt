@@ -1,8 +1,11 @@
 package com.raku.smsrelay.mail
 
 import com.raku.smsrelay.data.SmtpRuntimeConfig
+import com.raku.smsrelay.data.SmtpSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmtpSettingsPolicyTest {
@@ -31,6 +34,25 @@ class SmtpSettingsPolicyTest {
             SmtpSettingsPolicy.configurationError(config(authorizationCode = "")),
         )
         assertNull(SmtpSettingsPolicy.configurationError(config()))
+    }
+
+    @Test
+    fun testEmailRequiresSavingPendingChanges() {
+        val saved = SmtpSettings(true, "sender@qq.com", "recipient@example.com", true, true, true)
+        fun unsaved(
+            enabled: Boolean = saved.enabled,
+            sender: String = saved.senderEmail,
+            recipient: String = saved.recipientEmail,
+            code: String = "",
+        ) = SmtpSettingsPolicy.hasUnsavedTestSettings(saved, enabled, sender, recipient, code)
+
+        assertFalse(unsaved())
+        assertFalse(unsaved(sender = " Sender@QQ.com ", recipient = " Recipient@example.com ", code = " "))
+        assertTrue(unsaved(recipient = "new@example.com"))
+        assertTrue(unsaved(sender = "other@qq.com"))
+        assertTrue(unsaved(code = "new-authorization-code"))
+        assertTrue(unsaved(enabled = false))
+        assertTrue(unsaved(recipient = "invalid"))
     }
 
     private fun config(

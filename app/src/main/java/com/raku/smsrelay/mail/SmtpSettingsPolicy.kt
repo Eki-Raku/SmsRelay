@@ -1,9 +1,21 @@
 package com.raku.smsrelay.mail
 
 import com.raku.smsrelay.data.SmtpRuntimeConfig
+import com.raku.smsrelay.data.SmtpSettings
 
 object SmtpSettingsPolicy {
     fun authorizationCodeUpdate(value: String): String? = value.trim().ifBlank { null }
+
+    fun hasUnsavedTestSettings(
+        saved: SmtpSettings,
+        enabled: Boolean,
+        senderEmail: String,
+        recipientEmail: String,
+        authorizationCode: String,
+    ): Boolean = saved.enabled != enabled ||
+        SmtpConfig.normalizeQqEmail(senderEmail).orEmpty() != saved.senderEmail ||
+        SmtpConfig.normalizeRecipientEmail(recipientEmail).orEmpty() != saved.recipientEmail ||
+        authorizationCode.isNotBlank()
 
     fun configurationError(config: SmtpRuntimeConfig): String? = when {
         !config.enabled -> "转发开关已关闭"

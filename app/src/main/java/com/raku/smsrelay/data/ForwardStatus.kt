@@ -6,5 +6,6 @@ object ForwardStatus {
     const val SENT = "SENT"
     const val RETRY = "RETRY"
     const val FAILED = "FAILED"
+    const val FILTERED = "FILTERED"
 }
 

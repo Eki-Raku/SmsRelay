@@ -41,6 +41,9 @@ interface ForwardMessageDao {
     @Query("UPDATE forward_messages SET status = 'FAILED', lastError = :error WHERE id = :id")
     suspend fun markFailed(id: String, error: String)
 
+    @Query("UPDATE forward_messages SET status = 'FILTERED', lastError = :reason WHERE id = :id AND status != 'SENT'")
+    suspend fun markFiltered(id: String, reason: String)
+
     @Query("UPDATE forward_messages SET status = 'PENDING', lastError = NULL WHERE id = :id AND status = 'FAILED'")
     suspend fun resetForRetry(id: String): Int
 }
