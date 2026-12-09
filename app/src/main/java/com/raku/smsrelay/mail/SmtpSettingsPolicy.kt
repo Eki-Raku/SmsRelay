@@ -13,8 +13,8 @@ object SmtpSettingsPolicy {
         recipientEmail: String,
         authorizationCode: String,
     ): Boolean = saved.enabled != enabled ||
-        SmtpConfig.normalizeQqEmail(senderEmail).orEmpty() != saved.senderEmail ||
-        SmtpConfig.normalizeRecipientEmail(recipientEmail).orEmpty() != saved.recipientEmail ||
+        (SmtpConfig.normalizeQqEmail(senderEmail) ?: senderEmail.trim()) != saved.senderEmail ||
+        (SmtpConfig.normalizeRecipientEmail(recipientEmail) ?: recipientEmail.trim()) != saved.recipientEmail ||
         authorizationCode.isNotBlank()
 
     fun configurationError(config: SmtpRuntimeConfig): String? = when {

@@ -17,6 +17,9 @@ interface ForwardMessageDao {
     @Query("SELECT * FROM forward_messages WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ForwardMessageEntity?
 
+    @Query("SELECT * FROM forward_messages WHERE id = :id LIMIT 1")
+    fun observeById(id: String): Flow<ForwardMessageEntity?>
+
     @Query(
         """
         UPDATE forward_messages

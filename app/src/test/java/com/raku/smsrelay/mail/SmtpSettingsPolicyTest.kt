@@ -55,6 +55,16 @@ class SmtpSettingsPolicyTest {
         assertTrue(unsaved(recipient = "invalid"))
     }
 
+    @Test
+    fun invalidNonemptyInputOnBlankFormStillCountsAsAnUnsavedEdit() {
+        val blank = SmtpSettings(false, "", "", false, true, true)
+        fun edited(sender: String = "", recipient: String = "") =
+            SmtpSettingsPolicy.hasUnsavedTestSettings(blank, false, sender, recipient, "")
+        assertTrue(edited(sender = "not-valid"))
+        assertTrue(edited(recipient = "not-valid"))
+        assertFalse(edited(sender = " ", recipient = " "))
+    }
+
     private fun config(
         enabled: Boolean = true,
         senderEmail: String = "sender@qq.com",

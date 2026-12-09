@@ -34,8 +34,8 @@ class RelayRuntime private constructor(context: Context) {
         }
     }
 
-    suspend fun queueTest(): Boolean {
-        if (SmtpSettingsPolicy.configurationError(settingsRepository.current()) != null) return false
+    suspend fun queueTest(): String? {
+        if (SmtpSettingsPolicy.configurationError(settingsRepository.current()) != null) return null
         val now = System.currentTimeMillis()
         val message = ForwardMessageEntity(
             id = UUID.randomUUID().toString(),
@@ -47,9 +47,9 @@ class RelayRuntime private constructor(context: Context) {
             simLabel = "测试",
             isTest = true,
         )
-        if (database.forwardMessageDao().insert(message) == -1L) return false
+        if (database.forwardMessageDao().insert(message) == -1L) return null
         scheduler.enqueue(message.id)
-        return true
+        return message.id
     }
 
     fun setBackgroundResident(context: Context, enabled: Boolean) {
