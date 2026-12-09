@@ -19,3 +19,11 @@ fastlane/report.xml
 /dist/
 /test-results/
 /CHECKSUMS.sha256
+
+# Local SMTP/deployment settings and signing files
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.apk
