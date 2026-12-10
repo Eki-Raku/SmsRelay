@@ -1420,8 +1420,12 @@ class ThreadActivity : SimpleActivity() {
 
             if (!message.read) {
                 hadUnreadItems = true
-                markMessageRead(message.id, message.isMMS)
-                conversationsDB.markRead(threadId)
+                if (message.isScheduled) {
+                    messagesDB.markScheduledRead(message.id, message.threadId)
+                } else {
+                    markMessageRead(message.id, message.isMMS)
+                    conversationsDB.markRead(threadId)
+                }
             }
 
             if (i == cnt - 1 && (message.type == Telephony.Sms.MESSAGE_TYPE_SENT)) {

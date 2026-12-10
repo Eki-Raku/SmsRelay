@@ -14,13 +14,14 @@ import android.text.TextUtils
 import androidx.appcompat.content.res.AppCompatResources
 import org.fossify.commons.dialogs.PermissionRequiredDialog
 import org.fossify.commons.extensions.adjustAlpha
-import org.fossify.commons.extensions.appLaunched
 import org.fossify.commons.extensions.appLockManager
 import org.fossify.commons.extensions.applyColorFilter
 import org.fossify.commons.extensions.areSystemAnimationsEnabled
+import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beGoneIf
 import org.fossify.commons.extensions.beVisible
+import org.fossify.commons.extensions.checkAppIconColor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.convertToBitmap
@@ -31,9 +32,11 @@ import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.hideKeyboard
+import org.fossify.commons.extensions.internalStoragePath
 import org.fossify.commons.extensions.openNotificationSettings
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.underlineText
+import org.fossify.commons.extensions.updateSDCardPath
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.helpers.LOWER_ALPHA
@@ -85,7 +88,15 @@ class MainActivity : SimpleActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
-        appLaunched(BuildConfig.APPLICATION_ID)
+        baseConfig.internalStoragePath = internalStoragePath
+        updateSDCardPath()
+        baseConfig.appId = BuildConfig.APPLICATION_ID
+        baseConfig.appSideloadingStatus = 2
+        if (baseConfig.appRunCount == 0) {
+            baseConfig.wasOrangeIconChecked = true
+            checkAppIconColor()
+        }
+        baseConfig.appRunCount = baseConfig.appRunCount.coerceAtLeast(0) + 1
         com.raku.smsrelay.RelayRuntime.startResident(this, fromBoot = false)
         setupOptionsMenu()
         refreshMenuItems()
@@ -382,13 +393,14 @@ class MainActivity : SimpleActivity() {
                 setupConversations(allConversations)
             }
 
-            if (config.appRunCount == 1) {
+            if (!config.wasInitialMessagesPreloaded) {
                 conversations.map { it.threadId }.forEach { threadId ->
                     val messages = getMessages(threadId, includeScheduledMessages = false)
                     messages.chunked(30).forEach { currentMessages ->
                         messagesDB.insertMessages(*currentMessages.toTypedArray())
                     }
                 }
+                config.wasInitialMessagesPreloaded = true
             }
         }
     }

@@ -21,6 +21,10 @@ class Config(context: Context) : BaseConfig(context) {
         set(showCharacterCounter) = prefs.edit()
             .putBoolean(SHOW_CHARACTER_COUNTER, showCharacterCounter).apply()
 
+    var wasInitialMessagesPreloaded: Boolean
+        get() = prefs.getBoolean("was_initial_messages_preloaded", false)
+        set(value) = prefs.edit().putBoolean("was_initial_messages_preloaded", value).apply()
+
     var useSimpleCharacters: Boolean
         get() = prefs.getBoolean(USE_SIMPLE_CHARACTERS, false)
         set(useSimpleCharacters) = prefs.edit()

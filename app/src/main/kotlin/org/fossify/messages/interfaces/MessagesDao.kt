@@ -72,6 +72,9 @@ interface MessagesDao {
     @Query("UPDATE messages SET read = 1 WHERE id = :id AND is_mms = :isMms AND is_scheduled = 0")
     fun markRead(id: Long, isMms: Boolean)
 
+    @Query("UPDATE messages SET read = 1 WHERE id = :id AND thread_id = :threadId AND is_scheduled = 1")
+    fun markScheduledRead(id: Long, threadId: Long)
+
     @Query("UPDATE messages SET read = 1 WHERE thread_id = :threadId")
     fun markThreadRead(threadId: Long)
 

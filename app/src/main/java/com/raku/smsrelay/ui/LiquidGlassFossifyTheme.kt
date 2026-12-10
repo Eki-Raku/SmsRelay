@@ -3,6 +3,7 @@ package com.raku.smsrelay.ui
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -96,9 +97,17 @@ object LiquidGlassFossifyTheme {
     fun applyFontScaleToViewTree(root: View, scale: Float) {
         if (root is TextView) {
             val baseSp = (root.getTag(R.id.tag_base_text_size_sp) as? Float) ?: run {
-                val cfgScale = root.resources.configuration.fontScale.coerceAtLeast(0.5f)
-                val pxPerSp = (root.resources.displayMetrics.density * cfgScale).coerceAtLeast(1f)
-                val initialSp = root.textSize / pxPerSp
+                val initialSp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    TypedValue.deriveDimension(
+                        TypedValue.COMPLEX_UNIT_SP,
+                        root.textSize,
+                        root.resources.displayMetrics,
+                    )
+                } else {
+                    val cfgScale = root.resources.configuration.fontScale.coerceAtLeast(0.5f)
+                    val pxPerSp = (root.resources.displayMetrics.density * cfgScale).coerceAtLeast(1f)
+                    root.textSize / pxPerSp
+                }
                 root.setTag(R.id.tag_base_text_size_sp, initialSp)
                 initialSp
             }

@@ -37,7 +37,7 @@
         app:layout_constraintBottom_toTopOf="@id/conversation_body_short"
         app:layout_constraintEnd_toStartOf="@id/conversation_date"
         app:layout_constraintStart_toEndOf="@id/conversation_image"
-        app:layout_constraintTop_toTopOf="@id/conversation_image"
+        app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintVertical_chainStyle="packed"
         tools:text="John" />
 
@@ -65,12 +65,13 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:layout_marginEnd="12dp"
+        android:layout_marginBottom="12dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:textAlignment="viewStart"
         android:textDirection="locale"
         android:textSize="15sp"
-        app:layout_constraintBottom_toBottomOf="@id/conversation_image"
+        app:layout_constraintBottom_toTopOf="@id/conversation_divider"
         app:layout_constraintEnd_toStartOf="@id/pin_indicator"
         app:layout_constraintStart_toEndOf="@id/draft_indicator"
         app:layout_constraintTop_toBottomOf="@id/conversation_address"

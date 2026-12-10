@@ -84,12 +84,13 @@ class LiquidGlassButton @JvmOverloads constructor(
         labelView.gravity = Gravity.CENTER
         labelView.isSingleLine = true
         labelView.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        val textSizeSp = when (style) {
+        val baseTextSizeSp = when (style) {
             LiquidButtonStyle.PROMINENT, LiquidButtonStyle.DESTRUCTIVE -> LiquidGlassTokens.TEXT_HEADLINE_SP
             LiquidButtonStyle.REGULAR -> LiquidGlassTokens.TEXT_SUBHEADLINE_SP
             LiquidButtonStyle.MINI -> LiquidGlassTokens.TEXT_CAPTION_1_SP
-        } * LiquidGlassTokens.fontScale(context)
-        labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+        }
+        labelView.setTag(org.fossify.messages.R.id.tag_base_text_size_sp, baseTextSizeSp)
+        labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, baseTextSizeSp * LiquidGlassTokens.fontScale(context))
 
         visualContainer.addView(pressOverlay)
         visualContainer.addView(labelView)
@@ -227,10 +228,13 @@ object LiquidGlassUi {
         text: CharSequence,
         @ColorInt accentColor: Int,
     ): TextView = TextView(context).apply {
+        setTag(org.fossify.messages.R.id.tag_base_text_size_sp, LiquidGlassTokens.TEXT_CAPTION_1_SP)
         setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
             LiquidGlassTokens.TEXT_CAPTION_1_SP * LiquidGlassTokens.fontScale(context),
         )
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         styleStatusPill(this, text, accentColor)
     }

@@ -46,33 +46,72 @@ fun Context.cancelScheduleSendPendingIntent(messageId: Long) {
 
 
 internal val scheduleMutationLock = Any()
+internal val inFlightScheduledTokens = java.util.concurrent.ConcurrentHashMap<Long, Any>()
 
-fun Context.submitScheduledMessage(message: Message, manual: Boolean): Boolean {
-    val current = synchronized(scheduleMutationLock) {
-        val plan = messagesDB.getScheduledMessageWithId(message.threadId, message.id) ?: return false
-        if (plan.millis() != message.millis()) return false
-        if (plan.type != Sms.MESSAGE_TYPE_QUEUED && !(manual && plan.type == Sms.MESSAGE_TYPE_FAILED)) return false
-        if (messagesDB.changeScheduledType(plan.id, plan.threadId, plan.type, Sms.MESSAGE_TYPE_OUTBOX) != 1) return false
-        plan
-    }
-    try {
-        sendMessageCompat(
-            current.body, current.participants.getAddresses(), current.subscriptionId,
-            current.attachment?.attachments.orEmpty(),
-        )
-    } catch (error: Exception) {
-        messagesDB.changeScheduledType(current.id, current.threadId, Sms.MESSAGE_TYPE_OUTBOX, Sms.MESSAGE_TYPE_FAILED)
-        refreshMessages()
-        refreshConversations()
+internal fun shouldRecoverOrphanedOutbox(
+    message: Message,
+    activeIds: Set<Long> = inFlightScheduledTokens.keys,
+): Boolean = message.type == Sms.MESSAGE_TYPE_OUTBOX && message.id !in activeIds
+
+internal fun claimScheduledSend(
+    messageId: Long,
+    expectedMillis: Long,
+    manual: Boolean,
+    token: Any,
+    lookup: () -> Message?,
+    markOutbox: (Message) -> Int,
+): Message? = synchronized(scheduleMutationLock) {
+    val plan = lookup() ?: return null
+    if (plan.id != messageId || plan.millis() != expectedMillis) return null
+    if (plan.type != Sms.MESSAGE_TYPE_QUEUED && !(manual && plan.type == Sms.MESSAGE_TYPE_FAILED)) return null
+    if (inFlightScheduledTokens.putIfAbsent(plan.id, token) != null) return null
+    val claimed = try {
+        markOutbox(plan) == 1
+    } catch (error: Throwable) {
+        inFlightScheduledTokens.remove(plan.id, token)
         throw error
     }
-    messagesDB.deleteScheduled(current.id)
-    cancelScheduleSendPendingIntent(current.id)
-    if (conversationsDB.getConversationWithThreadId(current.threadId)?.isScheduled == true &&
-        messagesDB.getScheduledThreadMessages(current.threadId).isEmpty()) {
-        conversationsDB.deleteThreadId(current.threadId)
+    if (!claimed) {
+        inFlightScheduledTokens.remove(plan.id, token)
+        return null
     }
-    refreshMessages()
-    refreshConversations()
-    return true
+    plan
+}
+
+fun Context.submitScheduledMessage(message: Message, manual: Boolean): Boolean {
+    val token = Any()
+    val current = claimScheduledSend(
+        messageId = message.id,
+        expectedMillis = message.millis(),
+        manual = manual,
+        token = token,
+        lookup = { messagesDB.getScheduledMessageWithId(message.threadId, message.id) },
+        markOutbox = { plan ->
+            messagesDB.changeScheduledType(plan.id, plan.threadId, plan.type, Sms.MESSAGE_TYPE_OUTBOX)
+        },
+    ) ?: return false
+    try {
+        try {
+            sendMessageCompat(
+                current.body, current.participants.getAddresses(), current.subscriptionId,
+                current.attachment?.attachments.orEmpty(),
+            )
+        } catch (error: Exception) {
+            messagesDB.changeScheduledType(current.id, current.threadId, Sms.MESSAGE_TYPE_OUTBOX, Sms.MESSAGE_TYPE_FAILED)
+            refreshMessages()
+            refreshConversations()
+            throw error
+        }
+        messagesDB.deleteScheduled(current.id)
+        cancelScheduleSendPendingIntent(current.id)
+        if (conversationsDB.getConversationWithThreadId(current.threadId)?.isScheduled == true &&
+            messagesDB.getScheduledThreadMessages(current.threadId).isEmpty()) {
+            conversationsDB.deleteThreadId(current.threadId)
+        }
+        refreshMessages()
+        refreshConversations()
+        return true
+    } finally {
+        inFlightScheduledTokens.remove(current.id, token)
+    }
 }

@@ -60,6 +60,8 @@ import org.fossify.messages.helpers.MessagingCache
 import org.fossify.messages.helpers.NotificationHelper
 import org.fossify.messages.helpers.ShortcutHelper
 import org.fossify.messages.helpers.generateRandomId
+import org.fossify.messages.helpers.refreshConversations
+import org.fossify.messages.helpers.refreshMessages
 import org.fossify.messages.interfaces.AttachmentsDao
 import org.fossify.messages.interfaces.ConversationsDao
 import org.fossify.messages.interfaces.DraftsDao
@@ -1328,6 +1330,36 @@ fun Context.updateScheduledMessagesThreadId(messages: List<Message>, newThreadId
     messagesDB.insertMessages(*scheduledMessages)
 }
 
+fun Context.recoverOrphanedScheduledOutbox() {
+    val changedOutbox = synchronized(org.fossify.messages.messaging.scheduleMutationLock) {
+        val scheduledMessages = try {
+            messagesDB.getAllScheduledMessages()
+        } catch (_: Exception) {
+            return
+        }
+
+        var updated = false
+        scheduledMessages
+            .filter { org.fossify.messages.messaging.shouldRecoverOrphanedOutbox(it) }
+            .forEach { message ->
+                if (messagesDB.changeScheduledType(
+                        message.id,
+                        message.threadId,
+                        Sms.MESSAGE_TYPE_OUTBOX,
+                        Sms.MESSAGE_TYPE_FAILED,
+                    ) > 0
+                ) {
+                    updated = true
+                }
+            }
+        updated
+    }
+    if (changedOutbox) {
+        refreshMessages()
+        refreshConversations()
+    }
+}
+
 fun Context.rescheduleAllScheduledMessages() {
     val scheduledMessages = try {
         messagesDB.getAllScheduledMessages()
@@ -1335,9 +1367,11 @@ fun Context.rescheduleAllScheduledMessages() {
         return
     }
 
-    scheduledMessages.filter { it.type == Sms.MESSAGE_TYPE_QUEUED }.forEach { message ->
-        runCatching { scheduleMessage(message) }
-    }
+    scheduledMessages
+        .filter { it.type == Sms.MESSAGE_TYPE_QUEUED }
+        .forEach { message ->
+            runCatching { scheduleMessage(message) }
+        }
 }
 
 fun Context.getDefaultKeyboardHeight(): Int {

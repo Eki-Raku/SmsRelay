@@ -53,6 +53,7 @@ class DatabaseMigrationTest {
                 '$status','$status','sender','verification code',1,8,'SIM 1','$status',1,'private detail',1,NULL,0
             )""")
         }
+        AppDatabase.enableSecureDelete(connection.asAndroidDatabase())
         AppDatabase.MIGRATION_2_3.migrate(connection.asAndroidDatabase())
         assertEquals("5", connection.scalar("SELECT count(*) FROM forward_messages WHERE body = '' AND sender = ''"))
         assertEquals("0", connection.scalar("SELECT count(*) FROM forward_messages WHERE status IN ('PENDING','RETRY','SENDING')"))
@@ -83,8 +84,36 @@ class DatabaseMigrationTest {
             SupportSQLiteDatabase::class.java.classLoader,
             arrayOf(SupportSQLiteDatabase::class.java)
         ) { _, method, args ->
-            check(method.name == "execSQL")
-            exec(args.single() as String)
-            null
+            when (method.name) {
+                "execSQL" -> {
+                    val sql = args.single() as String
+                    require(!sql.trimStart().startsWith("PRAGMA", ignoreCase = true)) {
+                        "PRAGMA statements return rows on Android SQLite and must use query(): $sql"
+                    }
+                    exec(sql)
+                    null
+                }
+                "query" -> {
+                    val sql = args.first() as String
+                    val stmt = createStatement()
+                    val rs = stmt.executeQuery(sql)
+                    val hasRow = rs.next()
+                    Proxy.newProxyInstance(
+                        android.database.Cursor::class.java.classLoader,
+                        arrayOf(android.database.Cursor::class.java)
+                    ) { _, cursorMethod, _ ->
+                        when (cursorMethod.name) {
+                            "moveToFirst" -> hasRow
+                            "close" -> {
+                                rs.close()
+                                stmt.close()
+                                Unit
+                            }
+                            else -> null
+                        }
+                    }
+                }
+                else -> error("Unsupported method ${method.name}")
+            }
         } as SupportSQLiteDatabase
 }

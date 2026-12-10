@@ -105,6 +105,60 @@ class TelephonyRegressionTest {
         }
     }
 
+    @Test
+    fun orphanedOutboxRecoverySkipsActiveInFlightMessages() {
+        val queued = message("sender").copy(id = 10L, type = Sms.MESSAGE_TYPE_QUEUED, isScheduled = true)
+        val activeOutbox = message("sender").copy(id = 11L, type = Sms.MESSAGE_TYPE_OUTBOX, isScheduled = true)
+        val orphanedOutbox = message("sender").copy(id = 12L, type = Sms.MESSAGE_TYPE_OUTBOX, isScheduled = true)
+        val activeIds = setOf(11L)
+        assertEquals(false, org.fossify.messages.messaging.shouldRecoverOrphanedOutbox(queued, activeIds))
+        assertEquals(false, org.fossify.messages.messaging.shouldRecoverOrphanedOutbox(activeOutbox, activeIds))
+        assertEquals(true, org.fossify.messages.messaging.shouldRecoverOrphanedOutbox(orphanedOutbox, activeIds))
+    }
+
+    @Test
+    fun claimScheduledSendEnforcesExclusiveTokenAndCleansUpOnOutboxFailure() {
+        val plan = message("sender").copy(id = 404L, date = 100, type = Sms.MESSAGE_TYPE_FAILED, isScheduled = true)
+        val failingToken = Any()
+        assertThrows(IllegalStateException::class.java) {
+            org.fossify.messages.messaging.claimScheduledSend(
+                messageId = 404L,
+                expectedMillis = 100_000L,
+                manual = true,
+                token = failingToken,
+                lookup = { plan },
+                markOutbox = { error("db error") },
+            )
+        }
+        assertEquals(false, org.fossify.messages.messaging.inFlightScheduledTokens.containsKey(404L))
+
+        val ownerToken = Any()
+        val rivalToken = Any()
+        val claimed = org.fossify.messages.messaging.claimScheduledSend(
+            messageId = 404L,
+            expectedMillis = 100_000L,
+            manual = true,
+            token = ownerToken,
+            lookup = { plan },
+            markOutbox = { 1 },
+        )
+        assertEquals(plan, claimed)
+        assertEquals(
+            null,
+            org.fossify.messages.messaging.claimScheduledSend(
+                messageId = 404L,
+                expectedMillis = 100_000L,
+                manual = true,
+                token = rivalToken,
+                lookup = { plan },
+                markOutbox = { 1 },
+            ),
+        )
+        assertEquals(false, org.fossify.messages.messaging.inFlightScheduledTokens.remove(404L, rivalToken))
+        assertEquals(true, org.fossify.messages.messaging.inFlightScheduledTokens.containsKey(404L))
+        assertEquals(true, org.fossify.messages.messaging.inFlightScheduledTokens.remove(404L, ownerToken))
+    }
+
     private fun message(sender: String) = Message(
         id = 7, body = "message", type = Sms.MESSAGE_TYPE_INBOX, status = 0,
         participants = arrayListOf(), date = 100, read = true, threadId = 5, isMMS = false,

@@ -1,6 +1,15 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.FramesComputationMode
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.konan.properties.Properties
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
 
 plugins {
     alias(libs.plugins.android)
@@ -134,6 +143,103 @@ android {
         language {
             enableSplit = false
         }
+    }
+}
+
+abstract class FossifyWarningSanitizerFactory :
+    AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData): Boolean {
+        return classData.className == "org.fossify.commons.extensions.ActivityKt" ||
+            classData.className == "org.fossify.commons.extensions.SupportPromptKt" ||
+            classData.className == "org.fossify.commons.compose.extensions.ActivityExtensionsKt" ||
+            classData.className == "org.fossify.commons.compose.extensions.ComposeActivityExtensionsKt" ||
+            classData.className == "org.fossify.commons.activities.BaseSimpleActivity" ||
+            classData.className == "org.fossify.commons.activities.CustomizationActivity"
+    }
+
+    override fun createClassVisitor(
+        classContext: ClassContext,
+        nextClassVisitor: ClassVisitor,
+    ): ClassVisitor {
+        val className = classContext.currentClassData.className
+        return object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
+            override fun visitMethod(
+                access: Int,
+                name: String?,
+                descriptor: String?,
+                signature: String?,
+                exceptions: Array<out String>?,
+            ): MethodVisitor? {
+                val mv = super.visitMethod(access, name, descriptor, signature, exceptions) ?: return null
+                if ((className == "org.fossify.commons.activities.CustomizationActivity" && name == "pickPrimaryColor") ||
+                    (className == "org.fossify.commons.activities.BaseSimpleActivity" && name == "startCustomizationActivity")
+                ) {
+                    return object : MethodVisitor(Opcodes.ASM9, mv) {
+                        override fun visitMethodInsn(
+                            opcode: Int,
+                            owner: String?,
+                            methodName: String?,
+                            methodDescriptor: String?,
+                            isInterface: Boolean,
+                        ) {
+                            if (owner == "org/fossify/commons/helpers/BaseConfig" &&
+                                methodName == "getAppRunCount" &&
+                                methodDescriptor == "()I"
+                            ) {
+                                super.visitInsn(Opcodes.POP)
+                                super.visitInsn(Opcodes.ICONST_1)
+                            } else {
+                                super.visitMethodInsn(opcode, owner, methodName, methodDescriptor, isInterface)
+                            }
+                        }
+                    }
+                }
+
+                val mode = when {
+                    name == "showModdedAppWarning" &&
+                        descriptor == "(Lorg/fossify/commons/activities/BaseSimpleActivity;)V" -> "void"
+                    name == "showSideloadingDialog" &&
+                        descriptor == "(Landroid/app/Activity;)V" -> "void"
+                    name == "showAutomaticSupportPromptIfEligible" &&
+                        descriptor == "(Landroid/app/Activity;)V" -> "void"
+                    name == "fakeVersionCheck" &&
+                        descriptor?.endsWith(")V") == true -> "void"
+                    name == "FakeVersionCheck" &&
+                        descriptor?.endsWith(")V") == true -> "void"
+                    name == "checkAppSideloading" &&
+                        descriptor == "(Landroid/app/Activity;)Z" -> "false"
+                    name == "isAppSideloaded" &&
+                        descriptor == "(Landroid/app/Activity;)Z" -> "false"
+                    else -> null
+                } ?: return mv
+
+                return object : MethodVisitor(Opcodes.ASM9) {
+                    override fun visitCode() {
+                        mv.visitCode()
+                        if (mode == "false") {
+                            mv.visitInsn(Opcodes.ICONST_0)
+                            mv.visitInsn(Opcodes.IRETURN)
+                        } else {
+                            mv.visitInsn(Opcodes.RETURN)
+                        }
+                        mv.visitMaxs(1, 1)
+                        mv.visitEnd()
+                    }
+                }
+            }
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.instrumentation.transformClassesWith(
+            FossifyWarningSanitizerFactory::class.java,
+            InstrumentationScope.ALL,
+        ) {}
+        variant.instrumentation.setAsmFramesComputationMode(
+            FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS,
+        )
     }
 }
 

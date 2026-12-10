@@ -183,15 +183,18 @@ class RelaySettingsActivity : ComponentActivity() {
                 Gravity.BOTTOM,
             )
         }
-        val row = FrameLayout(this).apply {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(LiquidGlassTokens.MIN_TOUCH_TARGET_DP)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(LiquidGlassTokens.MIN_TOUCH_TARGET_DP),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         }
         val backPill = ImageButton(this).apply {
             val size = dp(LiquidGlassTokens.MIN_TOUCH_TARGET_DP)
-            layoutParams = FrameLayout.LayoutParams(size, size, Gravity.START or Gravity.CENTER_VERTICAL)
+            layoutParams = LinearLayout.LayoutParams(size, size)
             background = LiquidGlassDrawables.secondaryGlassButton(
                 this@RelaySettingsActivity,
                 palette,
@@ -214,13 +217,14 @@ class RelaySettingsActivity : ComponentActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+            layoutParams = LinearLayout.LayoutParams(
+                0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL,
+                1f,
             ).apply {
-                marginStart = dp(TOP_TITLE_SIDE_CLEARANCE_DP)
-                marginEnd = dp(TOP_TITLE_SIDE_CLEARANCE_DP)
+                val gap = dp(LiquidGlassTokens.SPACE_SM_DP)
+                marginStart = gap
+                marginEnd = gap
             }
         }
         draftPill = LiquidGlassUi.createStatusPill(
@@ -229,10 +233,9 @@ class RelaySettingsActivity : ComponentActivity() {
             palette.systemGreen,
         ).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            layoutParams = FrameLayout.LayoutParams(
+            layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.END or Gravity.CENTER_VERTICAL,
             )
         }
         row.addView(backPill)

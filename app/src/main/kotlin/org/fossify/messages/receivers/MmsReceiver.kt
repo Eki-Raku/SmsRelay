@@ -7,6 +7,8 @@ import android.provider.Telephony
 import androidx.core.content.IntentCompat
 import com.android.mms.transaction.DownloadManager
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.net.Uri
 import com.bumptech.glide.Glide
 import com.klinker.android.send_message.MmsReceivedReceiver
@@ -49,7 +51,9 @@ class MmsReceiver : BroadcastReceiver() {
                     return@ensureBackgroundThread
                 }
                 val validated = Intent(intent).putExtra(MmsReceivedReceiver.EXTRA_FILE_PATH, file.path)
-                Receiver(location, file).onReceive(context.applicationContext, validated)
+                val completion = CountDownLatch(1)
+                Receiver(location, file, completion).onReceive(context.applicationContext, validated)
+                completion.await(MMS_ASYNC_WAIT_SECONDS, TimeUnit.SECONDS)
             } catch (_: Exception) {
                 context.showErrorToast(context.getString(R.string.couldnt_download_mms))
             } finally {
@@ -71,7 +75,11 @@ class MmsReceiver : BroadcastReceiver() {
         } == true
     }
 
-    private class Receiver(private val location: String, private val file: File) : MmsReceivedReceiver() {
+    private class Receiver(
+        private val location: String,
+        private val file: File,
+        private val completion: CountDownLatch,
+    ) : MmsReceivedReceiver() {
         override fun isAddressBlocked(context: Context, address: String?): Boolean =
             finishIfBlocked(org.fossify.messages.helpers.ReceiverUtils.isBlockedSms(context, address.orEmpty(), ""))
 
@@ -83,27 +91,34 @@ class MmsReceiver : BroadcastReceiver() {
             if (blocked) {
                 file.delete()
                 DownloadManager.finishDownload(location)
+                completion.countDown()
             }
             return blocked
         }
 
         override fun onMessageReceived(context: Context, messageUri: Uri?) {
-            val mms = messageUri?.let(context::getMMS)
-            if (mms == null) {
-                refreshMessages()
-                refreshConversations()
-                return
-            }
+            try {
+                val mms = messageUri?.let(context::getMMS)
+                if (mms == null) {
+                    refreshMessages()
+                    refreshConversations()
+                    return
+                }
 
-            val address = mms.getSender()?.phoneNumbers?.firstOrNull()?.normalizedNumber ?: mms.senderPhoneNumber
-            val size = context.resources.getDimension(R.dimen.notification_large_icon_size).toInt()
-            ensureBackgroundThread {
+                val address = mms.getSender()?.phoneNumbers?.firstOrNull()?.normalizedNumber ?: mms.senderPhoneNumber
+                val size = context.resources.getDimension(R.dimen.notification_large_icon_size).toInt()
                 handleMmsMessage(context, mms, size, address)
+            } finally {
+                completion.countDown()
             }
         }
 
         override fun onError(context: Context, error: String) {
-            context.showErrorToast(context.getString(R.string.couldnt_download_mms))
+            try {
+                context.showErrorToast(context.getString(R.string.couldnt_download_mms))
+            } finally {
+                completion.countDown()
+            }
         }
 
         private fun handleMmsMessage(
@@ -147,6 +162,10 @@ class MmsReceiver : BroadcastReceiver() {
             refreshMessages()
             refreshConversations()
         }
+    }
+
+    private companion object {
+        const val MMS_ASYNC_WAIT_SECONDS = 9L
     }
 }
 

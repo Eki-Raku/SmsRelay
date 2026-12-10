@@ -26,13 +26,19 @@ abstract class AppDatabase : RoomDatabase() {
             ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
-                        db.execSQL("PRAGMA secure_delete = ON")
+                        enableSecureDelete(db)
                     }
                 }).build()
 
+        internal fun enableSecureDelete(db: SupportSQLiteDatabase) {
+            db.query("PRAGMA secure_delete = ON").use { cursor ->
+                cursor.moveToFirst()
+            }
+        }
+
         internal val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("PRAGMA secure_delete = ON")
+                enableSecureDelete(db)
                 db.execSQL("ALTER TABLE forward_messages ADD COLUMN configVersion INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE forward_messages ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("""
