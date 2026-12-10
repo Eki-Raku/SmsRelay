@@ -1,6 +1,5 @@
 package org.fossify.messages.messaging
 
-import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -11,7 +10,6 @@ import android.widget.Toast
 import com.klinker.android.send_message.Message
 import com.klinker.android.send_message.Settings
 import com.klinker.android.send_message.Transaction
-import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.extensions.toast
 import org.fossify.messages.extensions.getThreadId
 import org.fossify.messages.extensions.isPlainTextMimeType
@@ -77,7 +75,8 @@ class MessagingUtils(val context: Context) {
         } catch (e: Exception) {
             throw SmsException(ERROR_PERSISTING_MESSAGE, e)
         }
-        return response ?: throw SmsException(ERROR_PERSISTING_MESSAGE)
+        return response?.takeIf { (it.lastPathSegment?.toLongOrNull() ?: 0L) > 0L }
+            ?: throw SmsException(ERROR_PERSISTING_MESSAGE)
     }
 
     /** Send an SMS message given [text] and [addresses]. A [SmsException] is thrown in case any errors occur. */
@@ -119,32 +118,9 @@ class MessagingUtils(val context: Context) {
         }
     }
 
-    fun updateSmsMessageSendingStatus(messageUri: Uri?, type: Int) {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(Sms.Outbox.TYPE, type)
-        }
-
-        try {
-            if (messageUri != null) {
-                resolver.update(messageUri, values, null, null)
-            } else {
-                // mark latest sms as sent, need to check if this is still necessary (or reliable)
-                // as this was taken from android-smsmms. The messageUri shouldn't be null anyway
-                val cursor = resolver.query(Sms.Outbox.CONTENT_URI, null, null, null, null)
-                cursor?.use {
-                    if (cursor.moveToFirst()) {
-                        @SuppressLint("Range")
-                        val id = cursor.getString(cursor.getColumnIndex(Sms.Outbox._ID))
-                        val selection = "${Sms._ID} = ?"
-                        val selectionArgs = arrayOf(id.toString())
-                        resolver.update(Sms.Outbox.CONTENT_URI, values, selection, selectionArgs)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            context.showErrorToast(e)
-        }
+    fun updateSmsMessageSendingStatus(messageUri: Uri, type: Int) {
+        val values = ContentValues().apply { put(Sms.TYPE, type) }
+        context.contentResolver.update(messageUri, values, null, null)
     }
 
     fun getSmsMessageFromDeliveryReport(intent: Intent): SmsMessage? {
@@ -165,34 +141,16 @@ class MessagingUtils(val context: Context) {
         val message = Message(text, addresses.toTypedArray())
 
         if (attachment != null) {
-            try {
-                val uri = attachment.getUri()
-                context.contentResolver.openInputStream(uri)?.use {
-                    val bytes = it.readBytes()
-                    val mimeType = if (attachment.mimetype.isPlainTextMimeType()) {
-                        "application/txt"
-                    } else {
-                        attachment.mimetype
-                    }
-                    val name = attachment.filename
-                    message.addMedia(bytes, mimeType, name, name)
-                }
-            } catch (e: Exception) {
-                context.showErrorToast(e)
-            } catch (e: Error) {
-                context.showErrorToast(e.localizedMessage ?: context.getString(org.fossify.commons.R.string.unknown_error_occurred))
-            }
+            val bytes = checkNotNull(context.contentResolver.openInputStream(attachment.getUri())).use { it.readBytes() }
+            val mimeType = if (attachment.mimetype.isPlainTextMimeType()) "application/txt" else attachment.mimetype
+            val name = attachment.filename
+            message.addMedia(bytes, mimeType, name, name)
         }
 
         val mmsSentIntent = Intent(context, MmsSentReceiver::class.java)
-        mmsSentIntent.putExtra(MmsSentReceiver.EXTRA_ORIGINAL_RESENT_MESSAGE_ID, messageId)
+        if (messageId != null) mmsSentIntent.putExtra(MmsSentReceiver.EXTRA_ORIGINAL_RESENT_MESSAGE_ID, messageId)
         transaction.setExplicitBroadcastForSentMms(mmsSentIntent)
-
-        try {
-            transaction.sendNewMessage(message)
-        } catch (e: Exception) {
-            context.showErrorToast(e)
-        }
+        transaction.sendNewMessage(message)
     }
 
     fun maybeShowErrorToast(resultCode: Int, errorCode: Int, noDefault: Boolean = false) {

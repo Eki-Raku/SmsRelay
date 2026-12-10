@@ -5,7 +5,7 @@ package org.fossify.messages.models
  */
 sealed class ThreadItem {
     data class ThreadDateTime(val date: Int, val simID: String) : ThreadItem()
-    data class ThreadError(val messageId: Long, val messageText: String) : ThreadItem()
-    data class ThreadSent(val messageId: Long, val delivered: Boolean) : ThreadItem()
-    data class ThreadSending(val messageId: Long) : ThreadItem()
+    data class ThreadError(val identity: MessageIdentity, val messageText: String) : ThreadItem()
+    data class ThreadSent(val identity: MessageIdentity, val delivered: Boolean) : ThreadItem()
+    data class ThreadSending(val identity: MessageIdentity) : ThreadItem()
 }

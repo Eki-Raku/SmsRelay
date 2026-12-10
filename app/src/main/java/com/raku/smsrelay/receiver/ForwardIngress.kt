@@ -3,20 +3,25 @@ package com.raku.smsrelay.receiver
 import com.raku.smsrelay.data.DedupeKey
 import com.raku.smsrelay.data.ForwardMessageDao
 import com.raku.smsrelay.data.ForwardMessageEntity
+import com.raku.smsrelay.data.ForwardStatus
 import com.raku.smsrelay.data.SettingsRepository
+import com.raku.smsrelay.sms.SensitiveSms
 import com.raku.smsrelay.worker.ForwardScheduler
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 
 enum class IngressDecision {
     DISABLED,
     DUPLICATE,
+    FILTERED,
     SCHEDULE,
 }
 
 object ForwardIngressPolicy {
-    fun decide(enabled: Boolean, inserted: Boolean): IngressDecision = when {
+    fun decide(enabled: Boolean, inserted: Boolean, filtered: Boolean = false): IngressDecision = when {
         !enabled -> IngressDecision.DISABLED
         !inserted -> IngressDecision.DUPLICATE
+        filtered -> IngressDecision.FILTERED
         else -> IngressDecision.SCHEDULE
     }
 }
@@ -27,25 +32,58 @@ class ForwardIngress(
     private val scheduler: ForwardScheduler,
 ) {
     suspend fun accept(parsed: ParsedSms): IngressDecision {
-        if (!settingsRepository.settings.value.enabled) return IngressDecision.DISABLED
+        val settings = settingsRepository.settings.value
+        if (!settings.enabled) return IngressDecision.DISABLED
 
+        val filtered = SensitiveSms.isSensitive(parsed.body)
         val message = ForwardMessageEntity(
             id = UUID.randomUUID().toString(),
-            dedupeKey = DedupeKey.create(
-                sender = parsed.sender,
-                receivedAtEpochMs = parsed.receivedAtEpochMs,
-                body = parsed.body,
-                subscriptionId = parsed.subscriptionId,
-            ),
-            sender = parsed.sender,
-            body = parsed.body,
+            dedupeKey = dedupeKey(parsed),
+            sender = if (filtered) "" else parsed.sender,
+            body = if (filtered) "" else parsed.body,
             receivedAtEpochMs = parsed.receivedAtEpochMs,
-            subscriptionId = parsed.subscriptionId,
-            simLabel = parsed.subscriptionId?.let { "SIM $it" },
+            subscriptionId = parsed.subscriptionId.takeUnless { filtered },
+            simLabel = parsed.simLabel.takeUnless { filtered },
+            status = if (filtered) ForwardStatus.FILTERED else ForwardStatus.PENDING,
+            lastError = "SENSITIVE".takeIf { filtered },
+            configVersion = settings.version,
         )
+        dao.clearLocalInsertFailure("provider-${message.dedupeKey}")
         val inserted = dao.insert(message) != -1L
-        val decision = ForwardIngressPolicy.decide(enabled = true, inserted = inserted)
-        if (decision == IngressDecision.SCHEDULE) scheduler.enqueue(message.id)
+        val latest = settingsRepository.settings.value
+        if (latest.version != settings.version) {
+            dao.invalidateOlder(latest.version)
+            return IngressDecision.DISABLED
+        }
+        val decision = ForwardIngressPolicy.decide(enabled = true, inserted = inserted, filtered = filtered)
+        if (decision == IngressDecision.SCHEDULE) {
+            try {
+                scheduler.enqueue(message.id)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                android.util.Log.w("SmsRelay", "Forward scheduling deferred")
+            }
+        }
         return decision
     }
+
+    suspend fun recordLocalInsertFailure(parsed: ParsedSms) {
+        dao.insert(
+            ForwardMessageEntity(
+                id = UUID.randomUUID().toString(),
+                dedupeKey = "provider-${dedupeKey(parsed)}",
+                sender = "",
+                body = "",
+                receivedAtEpochMs = parsed.receivedAtEpochMs,
+                subscriptionId = null,
+                simLabel = null,
+                status = ForwardStatus.LOCAL_INSERT_FAILED,
+                lastError = "LOCAL_INSERT_FAILED",
+            ),
+        )
+    }
+
+    private fun dedupeKey(parsed: ParsedSms): String =
+        DedupeKey.create(parsed.sender, parsed.pduTimestamp, parsed.body, parsed.subscriptionId, parsed.pduIdentity)
 }

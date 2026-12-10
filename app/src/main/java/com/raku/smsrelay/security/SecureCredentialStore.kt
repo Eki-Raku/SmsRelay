@@ -13,40 +13,46 @@ import javax.crypto.spec.GCMParameterSpec
 class SecureCredentialStore(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun hasAuthorizationCode(): Boolean = preferences.contains(KEY_AUTHORIZATION_CODE)
+    val legacyPayload: String?
+        get() = preferences.getString(KEY_AUTHORIZATION_CODE, null)
 
-    fun read(): String {
-        val encoded = preferences.getString(KEY_AUTHORIZATION_CODE, null) ?: return ""
-        return runCatching {
+    fun clearLegacy() {
+        check(preferences.edit().remove(KEY_AUTHORIZATION_CODE).commit())
+    }
+
+    fun read(encoded: String?): CredentialRead {
+        if (encoded == null) return CredentialRead.Missing
+        return try {
             val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-            require(bytes.size > IV_LENGTH_BYTES)
+            require(bytes.size >= IV_LENGTH_BYTES + TAG_LENGTH_BITS / 8)
+            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            val key = keyStore.getKey(KEY_ALIAS, null) as? SecretKey ?: return CredentialRead.Damaged
             val iv = bytes.copyOfRange(0, IV_LENGTH_BYTES)
-            val ciphertext = bytes.copyOfRange(IV_LENGTH_BYTES, bytes.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
-            cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
-        }.getOrElse {
-            clear()
-            ""
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            val plain = cipher.doFinal(bytes, IV_LENGTH_BYTES, bytes.size - IV_LENGTH_BYTES)
+            CredentialRead.Available(plain.toString(Charsets.UTF_8))
+        } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            CredentialRead.Damaged
+        } catch (_: javax.crypto.AEADBadTagException) {
+            CredentialRead.Damaged
+        } catch (_: IllegalArgumentException) {
+            CredentialRead.Damaged
+        } catch (_: Exception) {
+            CredentialRead.TemporarilyUnavailable
         }
     }
 
-    fun write(authorizationCode: String) {
-        if (authorizationCode.isBlank()) {
-            clear()
-            return
-        }
+    fun encrypt(authorizationCode: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null); deleteEntry(KEY_ALIAS) }
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        }
         val encrypted = cipher.doFinal(authorizationCode.toByteArray(Charsets.UTF_8))
-        val payload = cipher.iv + encrypted
-        preferences.edit()
-            .putString(KEY_AUTHORIZATION_CODE, Base64.encodeToString(payload, Base64.NO_WRAP))
-            .apply()
-    }
-
-    fun clear() {
-        preferences.edit().remove(KEY_AUTHORIZATION_CODE).apply()
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -77,4 +83,12 @@ class SecureCredentialStore(context: Context) {
         const val IV_LENGTH_BYTES = 12
         const val TAG_LENGTH_BITS = 128
     }
+}
+
+
+sealed interface CredentialRead {
+    class Available(val value: String) : CredentialRead
+    data object Missing : CredentialRead
+    data object Damaged : CredentialRead
+    data object TemporarilyUnavailable : CredentialRead
 }

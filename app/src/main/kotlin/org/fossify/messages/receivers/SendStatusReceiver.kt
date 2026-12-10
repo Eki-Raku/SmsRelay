@@ -14,9 +14,16 @@ abstract class SendStatusReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val resultCode = resultCode
+        val pending = goAsync()
         ensureBackgroundThread {
-            updateAndroidDatabase(context, intent, resultCode)
-            updateAppDatabase(context, intent, resultCode)
+            try {
+                updateAndroidDatabase(context, intent, resultCode)
+                updateAppDatabase(context, intent, resultCode)
+            } catch (_: Exception) {
+                android.util.Log.w("SmsRelay", "Could not record telephony send result")
+            } finally {
+                pending.finish()
+            }
         }
     }
 
@@ -25,6 +32,8 @@ abstract class SendStatusReceiver : BroadcastReceiver() {
         const val SMS_DELIVERED_ACTION = "org.fossify.org.fossify.messages.receiver.SMS_DELIVERED"
 
         // Platform callback extras documented by SmsManager.sendTextMessage.
+        const val EXTRA_SEND_TOKEN = "send-attempt-token"
+        const val EXTRA_SEND_PART = "send-attempt-part"
         const val EXTRA_ERROR_CODE = "errorCode"
         const val EXTRA_NO_DEFAULT = "noDefault"
         const val EXTRA_SUB_ID = "subId"

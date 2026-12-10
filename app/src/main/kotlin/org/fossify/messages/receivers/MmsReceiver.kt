@@ -1,20 +1,21 @@
 package org.fossify.messages.receivers
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.provider.Telephony
+import androidx.core.content.IntentCompat
+import com.android.mms.transaction.DownloadManager
+import java.io.File
 import android.net.Uri
 import com.bumptech.glide.Glide
 import com.klinker.android.send_message.MmsReceivedReceiver
-import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.getMyContactsCursor
-import org.fossify.commons.extensions.isNumberBlocked
 import org.fossify.commons.extensions.showErrorToast
-import org.fossify.commons.helpers.ContactLookupResult
-import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.messages.R
 import org.fossify.messages.extensions.getConversations
 import org.fossify.messages.extensions.getMMS
-import org.fossify.messages.extensions.getLatestMMS
 import org.fossify.messages.extensions.getNameFromAddress
 import org.fossify.messages.extensions.insertOrUpdateConversation
 import org.fossify.messages.extensions.shouldUnarchive
@@ -25,79 +26,139 @@ import org.fossify.messages.helpers.refreshConversations
 import org.fossify.messages.helpers.refreshMessages
 import org.fossify.messages.models.Message
 
-class MmsReceiver : MmsReceivedReceiver() {
-
-    override fun isAddressBlocked(context: Context, address: String): Boolean {
-        if (context.isNumberBlocked(address)) return true
-        if (context.baseConfig.blockUnknownNumbers) {
-            val privateCursor = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-            val result = SimpleContactsHelper(context).existsSync(address, privateCursor)
-            return result == ContactLookupResult.NotFound
-        }
-
-        return false
-    }
-
-    override fun isContentBlocked(context: Context, content: String): Boolean {
-        return isMessageFilteredOut(context, content)
-    }
-
-    override fun onMessageReceived(context: Context, messageUri: Uri?) {
-        val mms = if (messageUri != null) {
-            context.getMMS(messageUri)
-        } else {
-            context.getLatestMMS()
-        } ?: return
-
-        val address = mms.getSender()?.phoneNumbers?.firstOrNull()?.normalizedNumber ?: mms.senderPhoneNumber
-        val size = context.resources.getDimension(R.dimen.notification_large_icon_size).toInt()
+class MmsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != MmsReceivedReceiver.MMS_RECEIVED) return
+        val pending = goAsync()
         ensureBackgroundThread {
-            handleMmsMessage(context, mms, size, address)
+            try {
+                val location = intent.getStringExtra(MmsReceivedReceiver.EXTRA_LOCATION_URL)
+                    ?: return@ensureBackgroundThread
+                val transaction = intent.getStringExtra("transaction_id")
+                val notificationUri = IntentCompat.getParcelableExtra(intent, "notification_ind_uri", Uri::class.java)
+                if (!hasDownloadTransaction(context, notificationUri, location, transaction)) {
+                    DownloadManager.finishDownload(location)
+                    refreshMessages()
+                    refreshConversations()
+                    return@ensureBackgroundThread
+                }
+                val file = restrictedMmsDownload(context.cacheDir, intent.getStringExtra(MmsReceivedReceiver.EXTRA_FILE_PATH))
+                if (file == null) {
+                    DownloadManager.finishDownload(location)
+                    context.showErrorToast(context.getString(R.string.couldnt_download_mms))
+                    return@ensureBackgroundThread
+                }
+                val validated = Intent(intent).putExtra(MmsReceivedReceiver.EXTRA_FILE_PATH, file.path)
+                Receiver(location, file).onReceive(context.applicationContext, validated)
+            } catch (_: Exception) {
+                context.showErrorToast(context.getString(R.string.couldnt_download_mms))
+            } finally {
+                pending.finish()
+            }
         }
     }
 
-    override fun onError(context: Context, error: String) {
-        context.showErrorToast(context.getString(R.string.couldnt_download_mms))
+    private fun hasDownloadTransaction(context: Context, uri: Uri?, location: String, transaction: String?): Boolean {
+        if (uri?.scheme != "content" || uri.authority != Telephony.Mms.CONTENT_URI.authority ||
+            (uri.lastPathSegment?.toLongOrNull() ?: 0L) <= 0L) return false
+        return context.contentResolver.query(
+            uri,
+            arrayOf(Telephony.Mms.MESSAGE_TYPE, Telephony.Mms.CONTENT_LOCATION, Telephony.Mms.TRANSACTION_ID),
+            null, null, null,
+        )?.use { row ->
+            row.moveToFirst() && row.getInt(0) == 130 && row.getString(1) == location &&
+                row.getString(2) == transaction
+        } == true
     }
 
-    private fun handleMmsMessage(
-        context: Context,
-        mms: Message,
-        size: Int,
-        address: String
-    ) {
-        val glideBitmap = try {
-            Glide.with(context)
-                .asBitmap()
-                .load(mms.attachment!!.attachments.first().getUri())
-                .centerCrop()
-                .into(size, size)
-                .get()
-        } catch (e: Exception) {
-            null
+    private class Receiver(private val location: String, private val file: File) : MmsReceivedReceiver() {
+        override fun isAddressBlocked(context: Context, address: String?): Boolean =
+            finishIfBlocked(org.fossify.messages.helpers.ReceiverUtils.isBlockedSms(context, address.orEmpty(), ""))
+
+        override fun isContentBlocked(context: Context, content: String?): Boolean =
+            finishIfBlocked(isMessageFilteredOut(context, content.orEmpty()))
+
+        private fun finishIfBlocked(blocked: Boolean): Boolean {
+            // mmslib's blocked-message branch closes the stream without clearing the transaction.
+            if (blocked) {
+                file.delete()
+                DownloadManager.finishDownload(location)
+            }
+            return blocked
         }
 
+        override fun onMessageReceived(context: Context, messageUri: Uri?) {
+            val mms = messageUri?.let(context::getMMS)
+            if (mms == null) {
+                refreshMessages()
+                refreshConversations()
+                return
+            }
 
-        val senderName = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
-            context.getNameFromAddress(address, it)
+            val address = mms.getSender()?.phoneNumbers?.firstOrNull()?.normalizedNumber ?: mms.senderPhoneNumber
+            val size = context.resources.getDimension(R.dimen.notification_large_icon_size).toInt()
+            ensureBackgroundThread {
+                handleMmsMessage(context, mms, size, address)
+            }
         }
 
-        context.showReceivedMessageNotification(
-            messageId = mms.id,
-            isMms = true,
-            address = address,
-            senderName = senderName,
-            body = mms.body,
-            threadId = mms.threadId,
-            bitmap = glideBitmap
-        )
-
-        val conversation = context.getConversations(mms.threadId).firstOrNull() ?: return
-        runCatching { context.insertOrUpdateConversation(conversation) }
-        if (context.shouldUnarchive()) {
-            context.updateConversationArchivedStatus(mms.threadId, false)
+        override fun onError(context: Context, error: String) {
+            context.showErrorToast(context.getString(R.string.couldnt_download_mms))
         }
-        refreshMessages()
-        refreshConversations()
+
+        private fun handleMmsMessage(
+            context: Context,
+            mms: Message,
+            size: Int,
+            address: String
+        ) {
+            val glideBitmap = try {
+                Glide.with(context)
+                    .asBitmap()
+                    .load(mms.attachment!!.attachments.first().getUri())
+                    .centerCrop()
+                    .into(size, size)
+                    .get()
+            } catch (e: Exception) {
+                null
+            }
+
+
+            val senderName = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
+                context.getNameFromAddress(address, it)
+            }
+
+            context.showReceivedMessageNotification(
+                messageId = mms.id,
+                isMms = true,
+                address = address,
+                senderName = senderName,
+                body = mms.body,
+                threadId = mms.threadId,
+                bitmap = glideBitmap,
+                subscriptionId = mms.subscriptionId,
+            )
+
+            val conversation = context.getConversations(mms.threadId).firstOrNull() ?: return
+            runCatching { context.insertOrUpdateConversation(conversation) }
+            if (context.shouldUnarchive()) {
+                context.updateConversationArchivedStatus(mms.threadId, false)
+            }
+            refreshMessages()
+            refreshConversations()
+        }
     }
 }
+
+
+internal fun restrictedMmsDownload(cacheDir: File, path: String?): File? {
+    if (path == null) return null
+    val original = File(path)
+    if (!original.isAbsolute || !MMS_DOWNLOAD_FILENAME.matches(original.name)) return null
+    val canonical = original.canonicalFile
+    return canonical.takeIf {
+        it.parentFile == cacheDir.canonicalFile && it.name == original.name && it.isFile
+    }
+}
+
+private val MMS_DOWNLOAD_FILENAME = Regex("""download\.-?\d+\.dat""")

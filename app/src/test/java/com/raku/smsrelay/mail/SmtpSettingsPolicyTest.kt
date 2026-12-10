@@ -18,19 +18,19 @@ class SmtpSettingsPolicyTest {
     @Test
     fun configurationRequiresEnabledValidSenderRecipientAndAuthorizationCode() {
         assertEquals(
-            "转发开关已关闭",
+            "DISABLED",
             SmtpSettingsPolicy.configurationError(config(enabled = false)),
         )
         assertEquals(
-            "QQ 邮箱格式不正确",
+            "INVALID_SENDER",
             SmtpSettingsPolicy.configurationError(config(senderEmail = "not-qq@example.com")),
         )
         assertEquals(
-            "收件邮箱格式不正确",
+            "INVALID_RECIPIENT",
             SmtpSettingsPolicy.configurationError(config(recipientEmail = "not-an-email")),
         )
         assertEquals(
-            "尚未配置 SMTP 授权码",
+            "MISSING_CREDENTIAL",
             SmtpSettingsPolicy.configurationError(config(authorizationCode = "")),
         )
         assertNull(SmtpSettingsPolicy.configurationError(config()))

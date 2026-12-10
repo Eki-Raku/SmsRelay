@@ -2,220 +2,149 @@ package org.fossify.messages.helpers
 
 import android.net.Uri
 import android.util.Xml
-import kotlinx.serialization.SerializationException
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeFromStream
-import org.fossify.commons.extensions.showErrorToast
+import kotlinx.serialization.json.decodeToSequence
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isUpsideDownCakePlus
 import org.fossify.messages.activities.SimpleActivity
 import org.fossify.messages.dialogs.ImportMessagesDialog
 import org.fossify.messages.extensions.config
-import org.fossify.messages.models.BackupType
 import org.fossify.messages.models.ImportResult
 import org.fossify.messages.models.MessagesBackup
 import org.fossify.messages.models.MmsBackup
 import org.fossify.messages.models.SmsBackup
 import org.xmlpull.v1.XmlPullParser
-import java.io.InputStream
-
+import org.xmlpull.v1.XmlPullParserException
 
 class MessagesImporter(private val activity: SimpleActivity) {
-
-    private val messageWriter = MessagesWriter(activity)
-    private val config = activity.config
-    private var messagesImported = 0
-    private var messagesFailed = 0
-
     fun importMessages(uri: Uri) {
-        try {
-            val fileType = activity.contentResolver.getType(uri).orEmpty()
-            val isXml =
-                isXmlMimeType(fileType) || (uri.path?.endsWith("txt") == true && isFileXml(uri))
-            if (isXml) {
-                activity.toast(org.fossify.commons.R.string.importing)
-                getInputStreamFromUri(uri)!!.importXml()
-            } else {
-                importJson(uri)
-            }
-        } catch (e: Throwable) { // also catch OutOfMemoryError etc.
-            activity.showErrorToast(e.toString())
-        }
-    }
-
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    private fun importJson(uri: Uri) {
-        try {
-            val deserializedList =
-                activity.contentResolver.openInputStream(uri)!!.buffered().use { inputStream ->
-                    Json.decodeFromStream<List<MessagesBackup>>(inputStream)
-                }
-
-            if (deserializedList.isEmpty()) {
-                activity.toast(org.fossify.commons.R.string.no_entries_for_importing)
-                return
-            }
-
-            val messages = if (isUpsideDownCakePlus()) {
-                deserializedList.map { message ->
-                    // workaround for messages not being imported on Android 14 when the device
-                    // has a different subscriptionId (see #191)
-                    when (message) {
-                        is SmsBackup -> message.copy(subscriptionId = -1)
-                        is MmsBackup -> message.copy(subscriptionId = -1)
-                    }
-                }
-            } else {
-                deserializedList
-            }
-
-            ImportMessagesDialog(activity, messages)
-        } catch (_: SerializationException) {
-            activity.toast(org.fossify.commons.R.string.invalid_file_format)
-        } catch (_: IllegalArgumentException) {
-            activity.toast(org.fossify.commons.R.string.invalid_file_format)
-        } catch (e: Exception) {
-            activity.showErrorToast(e)
-        }
-    }
-
-    fun restoreMessages(messagesBackup: List<MessagesBackup>, callback: (ImportResult) -> Unit) {
-        ensureBackgroundThread {
+        activity.lifecycleScope.launch {
             try {
-                messagesBackup.forEach { message ->
-                    try {
-                        if (message.backupType == BackupType.SMS && config.importSms) {
-                            messageWriter.writeSmsMessage(message as SmsBackup)
-                            messagesImported++
-                        } else if (message.backupType == BackupType.MMS && config.importMms) {
-                            messageWriter.writeMmsMessage(message as MmsBackup)
-                            messagesImported++
-                        }
-                    } catch (e: Exception) {
-                        activity.showErrorToast(e)
-                        messagesFailed++
-                    }
+                val xml = withContext(Dispatchers.IO) {
+                    val type = activity.contentResolver.getType(uri)
+                    type.equals("application/xml", true) || type.equals("text/xml", true) ||
+                        (type != "application/json" && open(uri).buffered().use { sample ->
+                            var first = sample.read()
+                            while (first >= 0 && first.toChar().isWhitespace()) first = sample.read()
+                            first == '<'.code
+                        })
                 }
-
-                messageWriter.fixConversationDates()
-                refreshConversations()
-            } catch (e: Exception) {
-                activity.showErrorToast(e)
+                if (xml) {
+                    activity.toast(org.fossify.commons.R.string.importing)
+                    val result = restore(uri, activity.config.importSms, importMms = false, xml = true)
+                    activity.toast(result.messageResource())
+                } else {
+                    ImportMessagesDialog(activity, uri)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                activity.toast(org.fossify.commons.R.string.invalid_file_format)
             }
-
-            callback.invoke(
-                when {
-                    messagesImported == 0 && messagesFailed == 0 -> ImportResult.IMPORT_NOTHING_NEW
-                    messagesFailed > 0 && messagesImported > 0 -> ImportResult.IMPORT_PARTIAL
-                    messagesFailed > 0 -> ImportResult.IMPORT_FAIL
-                    else -> ImportResult.IMPORT_OK
-                }
-            )
         }
     }
 
-    private fun InputStream.importXml() {
-        try {
-            bufferedReader().use { reader ->
-                val xmlParser = Xml.newPullParser().apply {
-                    setInput(reader)
+    @OptIn(ExperimentalSerializationApi::class)
+    suspend fun restore(uri: Uri, importSms: Boolean, importMms: Boolean, xml: Boolean = false): ImportResult =
+        withContext(Dispatchers.IO) {
+            val writer = MessagesWriter(activity)
+            var imported = 0
+            var failed = 0
+            val coroutine = currentCoroutineContext()
+
+            fun write(backup: MessagesBackup) {
+                coroutine.ensureActive()
+                try {
+                    val written = when (backup) {
+                        is SmsBackup -> importSms && writer.writeSmsMessage(
+                            if (isUpsideDownCakePlus()) backup.copy(subscriptionId = -1) else backup
+                        )
+                        is MmsBackup -> importMms && writer.writeMmsMessage(
+                            if (isUpsideDownCakePlus()) backup.copy(subscriptionId = -1) else backup
+                        )
+                    }
+                    if (written) imported++
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    failed++
                 }
+            }
 
-                xmlParser.nextTag()
-                xmlParser.require(XmlPullParser.START_TAG, null, "smses")
-
-                var depth = 1
-                while (depth != 0) {
-                    when (xmlParser.next()) {
-                        XmlPullParser.END_TAG -> depth--
-                        XmlPullParser.START_TAG -> depth++
-                    }
-
-                    if (xmlParser.eventType != XmlPullParser.START_TAG) {
-                        continue
-                    }
-
-                    try {
-                        if (xmlParser.name == "sms") {
-                            if (config.importSms) {
-                                val message = xmlParser.readSms()
-                                messageWriter.writeSmsMessage(message)
-                                messagesImported++
-                            } else {
-                                xmlParser.skip()
+            try {
+                open(uri).buffered().use { input ->
+                    if (xml) {
+                        val parser = Xml.newPullParser().apply { setInput(input, null) }
+                        parser.visitBackupEntries {
+                            coroutine.ensureActive()
+                            if (importSms && name == "sms") {
+                                val entry = runCatching { readSms() }.getOrNull()
+                                if (entry == null) failed++ else write(entry)
                             }
-                        } else {
-                            xmlParser.skip()
                         }
-                    } catch (e: Exception) {
-                        activity.showErrorToast(e)
-                        messagesFailed++
+                    } else {
+                        Json.decodeToSequence<MessagesBackup>(input, DecodeSequenceMode.ARRAY_WRAPPED).forEach(::write)
                     }
                 }
-                refreshConversations()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                failed++
+            } finally {
+                if (imported > 0 || failed > 0) {
+                    runCatching { writer.fixConversationDates() }
+                    refreshConversations()
+                }
             }
             when {
-                messagesFailed > 0 && messagesImported > 0 -> {
-                    activity.toast(org.fossify.commons.R.string.importing_some_entries_failed)
-                }
-
-                messagesFailed > 0 -> activity.toast(org.fossify.commons.R.string.importing_failed)
-                else -> activity.toast(org.fossify.commons.R.string.importing_successful)
-            }
-        } catch (_: Exception) {
-            activity.toast(org.fossify.commons.R.string.invalid_file_format)
-        }
-    }
-
-    private fun XmlPullParser.readSms(): SmsBackup {
-        require(XmlPullParser.START_TAG, null, "sms")
-
-        return SmsBackup(
-            subscriptionId = 0,
-            address = getAttributeValue(null, "address"),
-            body = getAttributeValue(null, "body"),
-            date = getAttributeValue(null, "date").toLong(),
-            dateSent = getAttributeValue(null, "date").toLong(),
-            locked = getAttributeValue(null, "locked").toInt(),
-            protocol = getAttributeValue(null, "protocol"),
-            read = getAttributeValue(null, "read").toInt(),
-            status = getAttributeValue(null, "status").toInt(),
-            type = getAttributeValue(null, "type").toInt(),
-            serviceCenter = getAttributeValue(null, "service_center")
-        )
-    }
-
-    private fun XmlPullParser.skip() {
-        if (eventType != XmlPullParser.START_TAG) {
-            throw IllegalStateException()
-        }
-        var depth = 1
-        while (depth != 0) {
-            when (next()) {
-                XmlPullParser.END_TAG -> depth--
-                XmlPullParser.START_TAG -> depth++
+                failed > 0 && imported > 0 -> ImportResult.IMPORT_PARTIAL
+                failed > 0 -> ImportResult.IMPORT_FAIL
+                imported > 0 -> ImportResult.IMPORT_OK
+                else -> ImportResult.IMPORT_NOTHING_NEW
             }
         }
-    }
 
-    private fun getInputStreamFromUri(uri: Uri): InputStream? {
-        return try {
-            activity.contentResolver.openInputStream(uri)
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun open(uri: Uri) = checkNotNull(activity.contentResolver.openInputStream(uri))
 
-    private fun isFileXml(uri: Uri): Boolean {
-        val inputStream = getInputStreamFromUri(uri)
-        return inputStream?.bufferedReader()?.use { reader ->
-            reader.readLine()?.startsWith("<?xml") == true
-        } == true
-    }
+    private fun XmlPullParser.readSms() = SmsBackup(
+        subscriptionId = -1,
+        address = getAttributeValue(null, "address"),
+        body = getAttributeValue(null, "body"),
+        date = getAttributeValue(null, "date").toLong(),
+        dateSent = getAttributeValue(null, "date").toLong(),
+        locked = getAttributeValue(null, "locked").toInt(),
+        protocol = getAttributeValue(null, "protocol"),
+        read = getAttributeValue(null, "read").toInt(),
+        status = getAttributeValue(null, "status").toInt(),
+        type = getAttributeValue(null, "type").toInt(),
+        serviceCenter = getAttributeValue(null, "service_center"),
+    )
+}
 
-    private fun isXmlMimeType(mimeType: String): Boolean {
-        return mimeType.equals("application/xml", ignoreCase = true)
-                || mimeType.equals(other = "text/xml", ignoreCase = true)
+internal fun XmlPullParser.visitBackupEntries(visit: XmlPullParser.() -> Unit) {
+    nextTag()
+    require(XmlPullParser.START_TAG, null, "smses")
+    val root = depth
+    var closed = false
+    while (next() != XmlPullParser.END_DOCUMENT) {
+        if (eventType == XmlPullParser.END_TAG && depth == root) closed = true
+        if (eventType == XmlPullParser.START_TAG && depth == root + 1 && !closed) visit()
     }
+    if (!closed) throw XmlPullParserException("Incomplete messages backup")
+}
+
+internal fun ImportResult.messageResource() = when (this) {
+    ImportResult.IMPORT_OK -> org.fossify.commons.R.string.importing_successful
+    ImportResult.IMPORT_PARTIAL -> org.fossify.commons.R.string.importing_some_entries_failed
+    ImportResult.IMPORT_FAIL -> org.fossify.commons.R.string.importing_failed
+    else -> org.fossify.commons.R.string.no_items_found
 }

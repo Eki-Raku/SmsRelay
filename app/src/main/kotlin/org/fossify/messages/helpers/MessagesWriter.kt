@@ -22,14 +22,14 @@ class MessagesWriter(private val context: Context) {
     private val contentResolver = context.contentResolver
     private val modifiedThreadIds = mutableSetOf<Long>()
 
-    fun writeSmsMessage(smsBackup: SmsBackup) {
+    fun writeSmsMessage(smsBackup: SmsBackup): Boolean {
         val contentValues = smsBackup.toContentValues()
         val threadId = Utils.getOrCreateThreadId(context, smsBackup.address)
         contentValues.put(Sms.THREAD_ID, threadId)
-        if (!smsExist(smsBackup)) {
-            modifiedThreadIds.add(threadId)
-            contentResolver.insert(Sms.CONTENT_URI, contentValues)
-        }
+        if (smsExist(smsBackup)) return false
+        checkNotNull(contentResolver.insert(Sms.CONTENT_URI, contentValues))
+        modifiedThreadIds.add(threadId)
+        return true
     }
 
     private fun smsExist(smsBackup: SmsBackup): Boolean {
@@ -47,24 +47,28 @@ class MessagesWriter(private val context: Context) {
         return exists
     }
 
-    fun writeMmsMessage(mmsBackup: MmsBackup) {
-        // 1. write mms msg, get the msg_id, check if mms exists before writing
-        // 2. write parts - parts depend on the msg id, check if part exist before writing, write data if it is a non-text part
-        // 3. write the addresses, address depends on msg id too, check if address exist before writing
-        val contentValues = mmsBackup.toContentValues()
+    fun writeMmsMessage(mmsBackup: MmsBackup): Boolean {
         val threadId = getMmsThreadId(mmsBackup)
-        if (threadId != INVALID_ID) {
-            contentValues.put(Mms.THREAD_ID, threadId)
-            if (!mmsExist(mmsBackup)) {
-                modifiedThreadIds.add(threadId)
-                contentResolver.insert(Mms.CONTENT_URI, contentValues)
-            }
-            val messageId = getMmsId(mmsBackup)
-            if (messageId != INVALID_ID) {
-                mmsBackup.parts.forEach { writeMmsPart(it, messageId) }
-                mmsBackup.addresses.forEach { writeMmsAddress(it, messageId) }
-            }
+        check(threadId != INVALID_ID)
+        var messageId = getMmsId(mmsBackup)
+        val created = messageId == INVALID_ID
+        if (created) {
+            val values = mmsBackup.toContentValues().apply { put(Mms.THREAD_ID, threadId) }
+            val inserted = checkNotNull(contentResolver.insert(Mms.CONTENT_URI, values))
+            messageId = checkNotNull(inserted.lastPathSegment?.toLongOrNull())
+            modifiedThreadIds.add(threadId)
         }
+        var written = created
+        try {
+            mmsBackup.parts.forEach { if (writeMmsPart(it, messageId)) written = true }
+            mmsBackup.addresses.forEach { if (writeMmsAddress(it, messageId)) written = true }
+        } catch (error: Exception) {
+            if (created) {
+                runCatching { contentResolver.delete(Uri.withAppendedPath(Mms.CONTENT_URI, messageId.toString()), null, null) }
+            }
+            throw error
+        }
+        return written
     }
 
     private fun getMmsThreadId(mmsBackup: MmsBackup): Long {
@@ -98,10 +102,6 @@ class MessagesWriter(private val context: Context) {
         return id
     }
 
-    private fun mmsExist(mmsBackup: MmsBackup): Boolean {
-        return getMmsId(mmsBackup) != INVALID_ID
-    }
-
     @SuppressLint("NewApi")
     private fun mmsAddressExist(mmsAddress: MmsAddress, messageId: Long): Boolean {
         val addressUri = if (isRPlus()) {
@@ -125,7 +125,7 @@ class MessagesWriter(private val context: Context) {
     }
 
     @SuppressLint("NewApi")
-    private fun writeMmsAddress(mmsAddress: MmsAddress, messageId: Long) {
+    private fun writeMmsAddress(mmsAddress: MmsAddress, messageId: Long): Boolean {
         if (!mmsAddressExist(mmsAddress, messageId)) {
             val addressUri = if (isRPlus()) {
                 Mms.Addr.getAddrUriForMessage(messageId.toString())
@@ -135,30 +135,28 @@ class MessagesWriter(private val context: Context) {
 
             val contentValues = mmsAddress.toContentValues()
             contentValues.put(Mms.Addr.MSG_ID, messageId)
-            contentResolver.insert(addressUri, contentValues)
+            checkNotNull(contentResolver.insert(addressUri, contentValues))
+            return true
         }
+        return false
     }
 
-    @SuppressLint("NewApi")
-    private fun writeMmsPart(mmsPart: MmsPart, messageId: Long) {
-        if (!mmsPartExist(mmsPart, messageId)) {
-            val uri = Uri.parse("content://mms/${messageId}/part")
-            val contentValues = mmsPart.toContentValues()
-            contentValues.put(Mms.Part.MSG_ID, messageId)
-            val partUri = contentResolver.insert(uri, contentValues)
-            try {
-                if (partUri != null) {
-                    if (mmsPart.isNonText()) {
-                        contentResolver.openOutputStream(partUri).use {
-                            val arr = Base64.decode(mmsPart.data, Base64.DEFAULT)
-                            it!!.write(arr)
-                        }
-                    }
+    private fun writeMmsPart(mmsPart: MmsPart, messageId: Long): Boolean {
+        if (mmsPartExist(mmsPart, messageId)) return false
+        val uri = Uri.parse("content://mms/${messageId}/part")
+        val values = mmsPart.toContentValues().apply { put(Mms.Part.MSG_ID, messageId) }
+        val partUri = checkNotNull(contentResolver.insert(uri, values))
+        try {
+            if (mmsPart.isNonText()) {
+                checkNotNull(contentResolver.openOutputStream(partUri)).use {
+                    it.write(Base64.decode(mmsPart.data, Base64.DEFAULT))
                 }
-            } catch (e: Exception) {
-
             }
+        } catch (error: Exception) {
+            runCatching { contentResolver.delete(partUri, null, null) }
+            throw error
         }
+        return true
     }
 
     @SuppressLint("NewApi")

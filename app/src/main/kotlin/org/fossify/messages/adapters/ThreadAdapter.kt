@@ -79,12 +79,13 @@ import org.fossify.messages.helpers.THREAD_SENT_MESSAGE
 import org.fossify.messages.helpers.THREAD_SENT_MESSAGE_ERROR
 import org.fossify.messages.helpers.THREAD_SENT_MESSAGE_SENDING
 import org.fossify.messages.helpers.THREAD_SENT_MESSAGE_SENT
-import org.fossify.messages.helpers.generateStableId
 import org.fossify.messages.helpers.setupAudio
 import org.fossify.messages.helpers.setupDocumentPreview
 import org.fossify.messages.helpers.setupVCardPreview
 import org.fossify.messages.models.Attachment
 import org.fossify.messages.models.Message
+import org.fossify.messages.models.MessageIdentity
+import org.fossify.messages.models.groupedWith
 import org.fossify.messages.models.ThreadItem
 import org.fossify.messages.models.ThreadItem.ThreadDateTime
 import org.fossify.messages.models.ThreadItem.ThreadError
@@ -99,16 +100,22 @@ class ThreadAdapter(
     val isRecycleBin: Boolean,
     val deleteMessages: (messages: List<Message>, toRecycleBin: Boolean, fromRecycleBin: Boolean) -> Unit
 ) : MyRecyclerViewListAdapter<ThreadItem>(activity, recyclerView, ThreadItemDiffCallback(), itemClick) {
+    private val selectionIds = mutableMapOf<MessageIdentity, Int>()
+    private val stableIds = mutableMapOf<Any, Long>()
+
+    private fun selectionKey(message: Message): Int =
+        selectionIds.getOrPut(message.identity) { selectionIds.size + 1 }
+
     private var fontSize = activity.getTextSize()
 
     @SuppressLint("MissingPermission")
-    private val hasMultipleSIMCards = (activity.subscriptionManagerCompat().activeSubscriptionInfoList?.size ?: 0) > 1
+    private val hasMultipleSIMCards = runCatching { activity.subscriptionManagerCompat().activeSubscriptionInfoList.orEmpty().size > 1 }.getOrDefault(false)
     private val maxChatBubbleWidth = (activity.usableScreenSize.x * 0.8f).toInt()
 
     companion object {
         private const val MAX_MEDIA_HEIGHT_RATIO = 3
-        private const val SIM_BITS = 21
-        private const val SIM_MASK = (1L shl SIM_BITS) - 1
+        private const val BUBBLE_PAD_H_DP = 14f
+        private const val BUBBLE_PAD_V_DP = 9f
     }
 
     init {
@@ -158,14 +165,14 @@ class ThreadAdapter(
 
     override fun getSelectableItemCount() = currentList.filterIsInstance<Message>().size
 
-    override fun getIsItemSelectable(position: Int) = !isThreadDateTime(position)
+    override fun getIsItemSelectable(position: Int) = currentList.getOrNull(position) is Message
 
     override fun getItemSelectionKey(position: Int): Int? {
-        return (currentList.getOrNull(position) as? Message)?.getSelectionKey()
+        return (currentList.getOrNull(position) as? Message)?.let(::selectionKey)
     }
 
     override fun getItemKeyPosition(key: Int): Int {
-        return currentList.indexOfFirst { (it as? Message)?.getSelectionKey() == key }
+        return currentList.indexOfFirst { (it as? Message)?.let(::selectionKey) == key }
     }
 
     override fun onActionModeCreated() {}
@@ -201,17 +208,14 @@ class ThreadAdapter(
     }
 
     override fun getItemId(position: Int): Long {
-        return when (val item = getItem(position)) {
-            is Message -> item.getStableId()
-            is ThreadDateTime -> {
-                val sim = (item.simID.hashCode().toLong() and SIM_MASK)
-                val key = (item.date.toLong() shl SIM_BITS) or sim
-                generateStableId(THREAD_DATE_TIME, key)
-            }
-            is ThreadError -> generateStableId(THREAD_SENT_MESSAGE_ERROR, item.messageId)
-            is ThreadSending -> generateStableId(THREAD_SENT_MESSAGE_SENDING, item.messageId)
-            is ThreadSent -> generateStableId(THREAD_SENT_MESSAGE_SENT, item.messageId)
+        val key = when (val item = getItem(position)) {
+            is Message -> item.identity
+            is ThreadDateTime -> item
+            is ThreadError -> THREAD_SENT_MESSAGE_ERROR to item.identity
+            is ThreadSending -> THREAD_SENT_MESSAGE_SENDING to item.identity
+            is ThreadSent -> THREAD_SENT_MESSAGE_SENT to item.identity
         }
+        return stableIds.getOrPut(key) { stableIds.size.toLong() }
     }
 
     override fun getItemViewType(position: Int): Int {
@@ -343,7 +347,7 @@ class ThreadAdapter(
 
     private fun getSelectedItems(): ArrayList<ThreadItem> {
         return currentList.filter {
-            selectedKeys.contains((it as? Message)?.getSelectionKey() ?: 0)
+            selectedKeys.contains((it as? Message)?.let(::selectionKey) ?: 0)
         } as ArrayList<ThreadItem>
     }
 
@@ -354,7 +358,12 @@ class ThreadAdapter(
         scrollPosition: Int = -1,
         smoothScroll: Boolean = false
     ) {
-        val latestMessages = newMessages.toMutableList()
+        val latestMessages = newMessages.mapIndexed { index, item ->
+            if (item !is Message) item else item.copy().apply {
+                groupedWithPrevious = groupedWith(newMessages.getOrNull(index - 1) as? Message)
+                groupedWithNext = groupedWith(newMessages.getOrNull(index + 1) as? Message)
+            }
+        }
         submitList(latestMessages) {
             if (scrollPosition != -1) {
                 if (smoothScroll) {
@@ -367,11 +376,26 @@ class ThreadAdapter(
     }
 
     private fun setupView(holder: ViewHolder, view: View, message: Message) {
+        val groupedPrev = message.groupedWithPrevious
+        val groupedNext = message.groupedWithNext
+        val topSpaceDp = if (groupedPrev) {
+            com.raku.smsrelay.ui.LiquidGlassTokens.SPACE_XXS_DP
+        } else {
+            com.raku.smsrelay.ui.LiquidGlassTokens.SPACE_MD_DP
+        }
+        val density = activity.resources.displayMetrics.density
         ItemMessageBinding.bind(view).apply {
-            threadMessageHolder.isSelected = selectedKeys.contains(message.getSelectionKey())
+            (threadMessageHolder.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.topMargin = (topSpaceDp * density).toInt()
+                threadMessageHolder.layoutParams = lp
+            }
+            threadMessageHolder.isSelected = selectedKeys.contains(selectionKey(message))
             threadMessageBody.apply {
                 text = message.body
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
+                val hPad = (BUBBLE_PAD_H_DP * density).toInt()
+                val vPad = (BUBBLE_PAD_V_DP * density).toInt()
+                setPadding(hPad, vPad, hPad, vPad)
                 beVisibleIf(message.body.isNotEmpty())
                 setOnLongClickListener {
                     holder.viewLongClicked()
@@ -384,9 +408,19 @@ class ThreadAdapter(
             }
 
             if (message.isReceivedMessage()) {
-                setupReceivedMessageView(messageBinding = this, message = message)
+                setupReceivedMessageView(
+                    messageBinding = this,
+                    message = message,
+                    roundTopInner = !groupedPrev,
+                    roundBottomInner = !groupedNext,
+                )
             } else {
-                setupSentMessageView(messageBinding = this, message = message)
+                setupSentMessageView(
+                    messageBinding = this,
+                    message = message,
+                    roundTopInner = !groupedPrev,
+                    roundBottomInner = !groupedNext,
+                )
             }
 
             threadMessageAttachmentsHolder.removeAllViews()
@@ -411,7 +445,13 @@ class ThreadAdapter(
         }
     }
 
-    private fun setupReceivedMessageView(messageBinding: ItemMessageBinding, message: Message) {
+    private fun setupReceivedMessageView(
+        messageBinding: ItemMessageBinding,
+        message: Message,
+        roundTopInner: Boolean,
+        roundBottomInner: Boolean,
+    ) {
+        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
         messageBinding.apply {
             with(ConstraintSet()) {
                 clone(threadMessageHolder)
@@ -420,7 +460,7 @@ class ThreadAdapter(
                 applyTo(threadMessageHolder)
             }
 
-            threadMessageSenderPhoto.beVisible()
+            threadMessageSenderPhoto.beVisibleIf(roundBottomInner)
             threadMessageSenderPhoto.setOnClickListener {
                 val contact = message.getSender()!!
                 activity.getContactFromAddress(contact.phoneNumbers.first().normalizedNumber) {
@@ -431,9 +471,15 @@ class ThreadAdapter(
             }
 
             threadMessageBody.apply {
-                background = AppCompatResources.getDrawable(activity, R.drawable.item_received_background)
-                setTextColor(textColor)
-                setLinkTextColor(activity.getProperPrimaryColor())
+                background = com.raku.smsrelay.ui.LiquidGlassDrawables.messageBubble(
+                    context = activity,
+                    fillColor = palette.receivedBubble,
+                    isSent = false,
+                    roundTopInner = roundTopInner,
+                    roundBottomInner = roundBottomInner,
+                )
+                setTextColor(palette.label)
+                setLinkTextColor(palette.systemBlue)
             }
 
             if (!activity.isFinishing && !activity.isDestroyed) {
@@ -455,7 +501,13 @@ class ThreadAdapter(
         }
     }
 
-    private fun setupSentMessageView(messageBinding: ItemMessageBinding, message: Message) {
+    private fun setupSentMessageView(
+        messageBinding: ItemMessageBinding,
+        message: Message,
+        roundTopInner: Boolean,
+        roundBottomInner: Boolean,
+    ) {
+        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
         messageBinding.apply {
             with(ConstraintSet()) {
                 clone(threadMessageHolder)
@@ -464,8 +516,8 @@ class ThreadAdapter(
                 applyTo(threadMessageHolder)
             }
 
-            val primaryColor = activity.getProperPrimaryColor()
-            val contrastColor = primaryColor.getContrastColor()
+            val bubbleColor = palette.sentSmsBubble
+            val contrastColor = Color.WHITE
 
             threadMessageBody.apply {
                 updateLayoutParams<RelativeLayout.LayoutParams> {
@@ -473,8 +525,13 @@ class ThreadAdapter(
                     addRule(RelativeLayout.ALIGN_PARENT_END)
                 }
 
-                background = AppCompatResources.getDrawable(activity, R.drawable.item_sent_background)
-                background.applyColorFilter(primaryColor)
+                background = com.raku.smsrelay.ui.LiquidGlassDrawables.messageBubble(
+                    context = activity,
+                    fillColor = bubbleColor,
+                    isSent = true,
+                    roundTopInner = roundTopInner,
+                    roundBottomInner = roundBottomInner,
+                )
                 setTextColor(contrastColor)
                 setLinkTextColor(contrastColor)
 
@@ -662,9 +719,9 @@ private class ThreadItemDiffCallback : DiffUtil.ItemCallback<ThreadItem>() {
     override fun areItemsTheSame(oldItem: ThreadItem, newItem: ThreadItem): Boolean {
         if (oldItem::class.java != newItem::class.java) return false
         return when (oldItem) {
-            is ThreadError -> oldItem.messageId == (newItem as ThreadError).messageId
-            is ThreadSent -> oldItem.messageId == (newItem as ThreadSent).messageId
-            is ThreadSending -> oldItem.messageId == (newItem as ThreadSending).messageId
+            is ThreadError -> oldItem.identity == (newItem as ThreadError).identity
+            is ThreadSent -> oldItem.identity == (newItem as ThreadSent).identity
+            is ThreadSending -> oldItem.identity == (newItem as ThreadSending).identity
             is Message -> Message.areItemsTheSame(oldItem, newItem as Message)
             is ThreadDateTime -> {
                 val new = newItem as ThreadDateTime

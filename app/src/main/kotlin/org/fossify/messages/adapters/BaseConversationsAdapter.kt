@@ -90,17 +90,22 @@ abstract class BaseConversationsAdapter(
         }
     }
 
+    private val selectionIds = mutableMapOf<Long, Int>()
+
+    private fun selectionKey(threadId: Long): Int =
+        selectionIds.getOrPut(threadId) { selectionIds.size + 1 }
+
     override fun getSelectableItemCount() = itemCount
 
     protected fun getSelectedItems() = currentList.filter {
-        selectedKeys.contains(it.hashCode())
+        selectedKeys.contains(selectionKey(it.threadId))
     } as ArrayList<Conversation>
 
     override fun getIsItemSelectable(position: Int) = true
 
-    override fun getItemSelectionKey(position: Int) = currentList.getOrNull(position)?.hashCode()
+    override fun getItemSelectionKey(position: Int) = currentList.getOrNull(position)?.let { selectionKey(it.threadId) }
 
-    override fun getItemKeyPosition(key: Int) = currentList.indexOfFirst { it.hashCode() == key }
+    override fun getItemKeyPosition(key: Int) = currentList.indexOfFirst { selectionKey(it.threadId) == key }
 
     override fun onActionModeCreated() {}
 
@@ -127,6 +132,7 @@ abstract class BaseConversationsAdapter(
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
+        com.raku.smsrelay.ui.LiquidGlassMotion.resetInteractivePress(ItemConversationBinding.bind(holder.itemView).conversationFrame)
         if (!activity.isDestroyed && !activity.isFinishing) {
             val itemView = ItemConversationBinding.bind(holder.itemView)
             Glide.with(activity).clear(itemView.conversationImage)
@@ -142,26 +148,37 @@ abstract class BaseConversationsAdapter(
 
     private fun setupView(view: View, conversation: Conversation) {
         ItemConversationBinding.bind(view).apply {
-            root.setupViewBackground(activity)
+            val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
+            val selected = selectedKeys.contains(selectionKey(conversation.threadId))
+            root.background = com.raku.smsrelay.ui.LiquidGlassDrawables.insetRowRipple(activity, palette)
+            root.isSelected = selected
+            conversationFrame.background = if (selected) android.graphics.drawable.ColorDrawable(palette.separator) else null
+            com.raku.smsrelay.ui.LiquidGlassMotion.attachInteractivePress(
+                conversationFrame,
+                pressedScale = 0.988f,
+                hapticOnClick = false,
+            )
+
             val smsDraft = drafts[conversation.threadId]
             draftIndicator.beVisibleIf(!smsDraft.isNullOrEmpty())
-            draftIndicator.setTextColor(properPrimaryColor)
+            draftIndicator.setTextColor(palette.systemOrange)
 
             pinIndicator.beVisibleIf(
                 activity.config.pinnedConversations.contains(conversation.threadId.toString())
             )
-            pinIndicator.applyColorFilter(textColor)
+            pinIndicator.applyColorFilter(palette.secondaryLabel)
 
-            conversationFrame.isSelected = selectedKeys.contains(conversation.hashCode())
+            conversationFrame.isSelected = selected
+            conversationDivider.setBackgroundColor(palette.separator)
 
             conversationAddress.apply {
                 text = conversation.title
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 1.2f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 1.12f)
             }
 
             conversationBodyShort.apply {
                 text = smsDraft ?: conversation.snippet
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.9f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.92f)
             }
 
             conversationDate.apply {
@@ -170,29 +187,32 @@ abstract class BaseConversationsAdapter(
                     hideTimeOnOtherDays = true,
                     showCurrentYear = false
                 )
-
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.8f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.84f)
             }
 
             val isUnread = !conversation.read
-            val style = if (isUnread) {
-                conversationBodyShort.alpha = 1f
-                if (conversation.isScheduled) Typeface.BOLD_ITALIC else Typeface.BOLD
-            } else {
-                conversationBodyShort.alpha = 0.7f
-                if (conversation.isScheduled) Typeface.ITALIC else Typeface.NORMAL
+            val titleStyle = when {
+                isUnread && conversation.isScheduled -> Typeface.BOLD_ITALIC
+                isUnread -> Typeface.BOLD
+                conversation.isScheduled -> Typeface.ITALIC
+                else -> Typeface.BOLD
+            }
+            val bodyStyle = when {
+                isUnread && conversation.isScheduled -> Typeface.BOLD_ITALIC
+                isUnread -> Typeface.BOLD
+                conversation.isScheduled -> Typeface.ITALIC
+                else -> Typeface.NORMAL
             }
             val customTypeface = FontHelper.getTypeface(activity)
-            conversationAddress.setTypeface(customTypeface, style)
-            conversationBodyShort.setTypeface(customTypeface, style)
-            conversationDate.setTypeface(customTypeface, style)
-
-            arrayListOf(conversationAddress, conversationBodyShort, conversationDate).forEach {
-                it.setTextColor(textColor)
-            }
+            conversationAddress.setTypeface(customTypeface, titleStyle)
+            conversationAddress.setTextColor(palette.label)
+            conversationBodyShort.setTypeface(customTypeface, bodyStyle)
+            conversationBodyShort.setTextColor(if (isUnread) palette.label else palette.secondaryLabel)
+            conversationBodyShort.alpha = 1f
+            conversationDate.setTypeface(customTypeface, if (isUnread) Typeface.BOLD else Typeface.NORMAL)
+            conversationDate.setTextColor(if (isUnread) palette.systemBlue else palette.secondaryLabel)
 
             setupBadgeCount(unreadCountBadge, isUnread, conversation.unreadCount)
-            // at group conversations we use an icon as the placeholder, not any letter
             val placeholder = if (conversation.isGroupConversation) {
                 SimpleContactsHelper(activity).getColoredGroupIcon(conversation.title)
             } else {
@@ -212,13 +232,19 @@ abstract class BaseConversationsAdapter(
         view.apply {
             beVisibleIf(isUnread)
             if (isUnread) {
+                val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
                 text = when {
                     count > MAX_UNREAD_BADGE_COUNT -> "$MAX_UNREAD_BADGE_COUNT+"
                     count == 0 -> ""
                     else -> count.toString()
                 }
-                setTextColor(properPrimaryColor.getContrastColor())
-                background?.applyColorFilter(properPrimaryColor)
+                setTextColor(android.graphics.Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = com.raku.smsrelay.ui.LiquidGlassTokens.BUTTON_MINI_HEIGHT_DP *
+                        resources.displayMetrics.density
+                    setColor(palette.systemBlue)
+                }
             }
         }
     }

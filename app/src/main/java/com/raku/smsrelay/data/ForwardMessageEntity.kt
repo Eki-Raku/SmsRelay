@@ -1,5 +1,6 @@
 package com.raku.smsrelay.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -25,5 +26,7 @@ data class ForwardMessageEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val sentAtEpochMs: Long? = null,
     val isTest: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val configVersion: Long = 0,
+    @ColumnInfo(defaultValue = "0") val generation: Int = 0,
 )
 

@@ -19,7 +19,9 @@ class MailEnvelopeTest {
 
         val envelope = MailEnvelopeFactory.from(message)
 
-        assertEquals("[验证码] 95588 Injected · 483921", envelope.subject)
+        assertEquals("[短信信使] 新短信", envelope.subject)
+        assertFalse(envelope.subject.contains("483921"))
+        assertFalse(envelope.subject.contains("Injected"))
         assertEquals("message-123@smsrelay.local", envelope.messageId)
         assertEquals(1_700_000_000_000L, envelope.receivedAtEpochMs)
         assertTrue(envelope.body.contains("验证码 483921\n请勿泄露"))

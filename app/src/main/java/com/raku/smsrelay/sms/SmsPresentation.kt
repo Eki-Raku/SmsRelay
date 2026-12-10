@@ -1,49 +1,31 @@
 package com.raku.smsrelay.sms
 
-data class SmsPresentation(
-    val displaySender: String,
-    val sourceAddress: String,
-    val compactBody: String,
-    val verificationCode: String?,
-) {
-    val notificationPreview: String
-        get() = verificationCode?.let { "验证码 $it · $compactBody" } ?: compactBody
+data class SmsPresentation(val displaySender: String, val sourceAddress: String)
 
-    val mailSubject: String
-        get() = verificationCode?.let { "[验证码] $displaySender · $it" }
-            ?: "[短信] $displaySender · ${compactBody.take(SUBJECT_PREVIEW_LENGTH)}"
+object SensitiveSms {
+    private val credentialContext = Regex(
+        """驗證碼|验证码|校驗碼|校验码|動態碼|动态码|確認碼|确认码|安全碼|安全码|一次性密碼|一次性密码|口令|\b(?:otp|passcode|password|verification\s+code|security\s+code|login\s+code|sign[- ]in\s+code|authentication\s+code|one[- ]time(?:\s+(?:code|password|pin))?)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val codeShownAsCredential = Regex(
+        """\b(?:(?:your|the)\s+code\s+(?:is\s+)?|^\s*(?:code|pin)\s*[:=]\s*)\d{4,8}\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
-    private companion object {
-        const val SUBJECT_PREVIEW_LENGTH = 42
-    }
+    fun isSensitive(body: String): Boolean =
+        credentialContext.containsMatchIn(body) || codeShownAsCredential.containsMatchIn(body)
 }
 
 object SmsPresentationFactory {
     private val chineseSignaturePattern = Regex("【([^】\\r\\n]{1,24})】")
     private val asciiSignaturePattern = Regex("\\[([^\\[\\]\\r\\n]{1,24})\\]")
-    private val verificationCodePattern = Regex(
-        pattern = "(?:验证码|校验码|动态码|确认码|安全码|一次性密码|OTP|CODE)[^\\d\\r\\n]{0,8}(\\d{4,8})",
-        option = RegexOption.IGNORE_CASE,
-    )
     private val whitespacePattern = Regex("\\s+")
 
     fun from(sender: String, body: String): SmsPresentation {
         val normalizedSender = sender.replace(whitespacePattern, " ").trim().ifBlank { "未知来源" }
-        val compactBody = body.replace(whitespacePattern, " ").trim().ifBlank { "（无正文）" }
         val signature = sequenceOf(chineseSignaturePattern, asciiSignaturePattern)
-            .mapNotNull { pattern -> pattern.find(compactBody)?.groups?.get(1)?.value }
-            .map(String::trim)
-            .firstOrNull(::isBusinessSignature)
-        val code = verificationCodePattern.find(compactBody)?.groupValues?.getOrNull(1)
-
-        return SmsPresentation(
-            displaySender = signature ?: normalizedSender,
-            sourceAddress = normalizedSender,
-            compactBody = compactBody,
-            verificationCode = code,
-        )
+            .mapNotNull { pattern -> pattern.find(body)?.groups?.get(1)?.value?.trim() }
+            .firstOrNull { value -> value.isNotBlank() && value.any { !it.isDigit() } }
+        return SmsPresentation(signature ?: normalizedSender, normalizedSender)
     }
-
-    private fun isBusinessSignature(value: String): Boolean =
-        value.isNotBlank() && value.any { !it.isDigit() } && value.none { it == '\r' || it == '\n' }
 }

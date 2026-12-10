@@ -3,7 +3,6 @@ package org.fossify.messages.receivers
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony.Sms
@@ -19,44 +18,41 @@ import org.fossify.messages.extensions.messagingUtils
 import org.fossify.messages.extensions.notificationHelper
 import org.fossify.messages.helpers.refreshConversations
 import org.fossify.messages.helpers.refreshMessages
+import org.fossify.messages.messaging.SmsSendReceipts
+import org.fossify.messages.messaging.SmsReceiptOutcome
 
 /** Handles updating databases and states when a SMS message is sent. */
 class SmsStatusSentReceiver : SendStatusReceiver() {
 
     override fun updateAndroidDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
-        val messageUri: Uri? = intent.data
-        val messagingUtils = context.messagingUtils
-
-        val type = if (receiverResultCode == Activity.RESULT_OK) {
-            Sms.MESSAGE_TYPE_SENT
-        } else {
-            Sms.MESSAGE_TYPE_FAILED
+        val uri = intent.data ?: return
+        val messageId = uri.lastPathSegment?.toLongOrNull() ?: return
+        val succeeded = receiverResultCode == Activity.RESULT_OK
+        SmsSendReceipts.record(
+            context, messageId, intent.getStringExtra(EXTRA_SEND_TOKEN),
+            intent.getIntExtra(EXTRA_SEND_PART, -1), succeeded,
+        ) { outcome ->
+            val type = when (outcome) {
+                SmsReceiptOutcome.WAITING -> return@record
+                SmsReceiptOutcome.SENT -> Sms.MESSAGE_TYPE_SENT
+                SmsReceiptOutcome.FAILED -> Sms.MESSAGE_TYPE_FAILED
+            }
+            context.messagingUtils.updateSmsMessageSendingStatus(uri, type)
+            context.messagesDB.updateType(messageId, type)
+            if (!succeeded) {
+                context.messagingUtils.maybeShowErrorToast(
+                    resultCode = receiverResultCode,
+                    errorCode = intent.getIntExtra(EXTRA_ERROR_CODE, NO_ERROR_CODE),
+                    noDefault = intent.getBooleanExtra(EXTRA_NO_DEFAULT, false),
+                )
+                showSendingFailedNotification(context, messageId)
+            }
         }
-        messagingUtils.updateSmsMessageSendingStatus(messageUri, type)
-        messagingUtils.maybeShowErrorToast(
-            resultCode = receiverResultCode,
-            errorCode = intent.getIntExtra(EXTRA_ERROR_CODE, NO_ERROR_CODE),
-            noDefault = intent.getBooleanExtra(EXTRA_NO_DEFAULT, false)
-        )
     }
 
     override fun updateAppDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
-        val messageUri = intent.data
-        if (messageUri != null) {
-            val messageId = messageUri.lastPathSegment?.toLong() ?: 0L
-            ensureBackgroundThread {
-                val type = if (receiverResultCode == Activity.RESULT_OK) {
-                    Sms.MESSAGE_TYPE_SENT
-                } else {
-                    showSendingFailedNotification(context, messageId)
-                    Sms.MESSAGE_TYPE_FAILED
-                }
-
-                context.messagesDB.updateType(messageId, type)
-                refreshMessages()
-                refreshConversations()
-            }
-        }
+        refreshMessages()
+        refreshConversations()
     }
 
     private fun showSendingFailedNotification(context: Context, messageId: Long) {

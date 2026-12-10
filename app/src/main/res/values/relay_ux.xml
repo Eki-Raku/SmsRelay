@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<!-- Relay-specific UI ships in English and Simplified Chinese; other locales use the English fallback. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="relay_ux_title">SMS forwarding</string>
     <string name="relay_ux_enable">Enable email forwarding</string>
     <string name="relay_ux_sender">Sender QQ email</string>
@@ -45,4 +46,38 @@
     <string name="relay_ux_status_failed">Failed</string>
     <string name="relay_ux_status_filtered">Filtered</string>
     <string name="relay_ux_status_unknown">Unknown status</string>
+    <string name="relay_status_enabled">Enabled</string>
+    <string name="relay_status_disabled">Off</string>
+    <string name="relay_hero_subtitle">QQ Mail SMTP forwarding, test delivery &amp; history</string>
+    <string name="relay_service_channel">SMS forwarding service</string>
+    <string name="relay_service_channel_description">Keep the SMS forwarding service available in the background</string>
+    <string name="relay_service_running">SMS relay service is running</string>
+    <string name="relay_service_enabled">Incoming SMS can be forwarded by email</string>
+    <string name="relay_service_disabled">SMS forwarding is off</string>
+    <string name="relay_sim_slot">SIM %1$d</string>
+    <string name="relay_test_sender">SMS Relay</string>
+    <string name="relay_test_body">This is an SMS Relay test email. Receiving it confirms that delivery is working.</string>
+    <string name="relay_show_code">Show authorization code</string>
+    <string name="relay_hide_code">Hide authorization code</string>
+    <string name="relay_settings_write_failed">Could not save settings. Try again.</string>
+    <string name="relay_credential_reenter">Enter the unsaved authorization code again.</string>
+    <string name="relay_status_invalidated">Configuration changed</string>
+    <string name="relay_status_expired">Expired</string>
+    <string name="relay_status_local_failure">SMS storage failed</string>
+    <string name="relay_status_delivery_unknown">Delivery unconfirmed</string>
+    <string name="relay_error_unknown">The mail server may already have accepted this message. Check the mailbox.</string>
+    <string name="relay_error_auth">SMTP authentication rejected</string>
+    <string name="relay_error_rejected">SMTP request rejected</string>
+    <string name="relay_error_temporary">SMTP temporarily unavailable</string>
+    <string name="relay_error_network">SMTP connection failed</string>
+    <string name="relay_error_sensitive">Filtered because the SMS may contain credentials</string>
+    <string name="relay_error_local_insert">Android could not store this SMS. The original message was not retained by the relay.</string>
+    <string name="relay_error_diagnostic">%1$s (SMTP %2$s, diagnostic %3$s)</string>
+    <string name="relay_error_generic">Forwarding could not complete</string>
+    <string name="relay_choose_sim">The saved SIM is unavailable. Choose an active SIM in the conversation.</string>
+    <string name="relay_partial_save">Saved %1$d of %2$d attachments</string>
+    <string name="relay_sms_permission_needed">SMS access is needed to load your inbox. Try again or enable access in system settings.</string>
+    <string name="relay_sms_role_needed">Set SmsRelay as the default SMS app to use the inbox.</string>
+    <string name="relay_send_permission_needed">SMS permission is needed to send. Enable it in system settings.</string>
+    <string name="relay_credential_unavailable">Authorization code is temporarily unavailable. Try again after unlocking the device.</string>
 </resources>

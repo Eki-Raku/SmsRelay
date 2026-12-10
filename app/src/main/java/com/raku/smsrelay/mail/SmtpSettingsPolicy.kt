@@ -18,10 +18,10 @@ object SmtpSettingsPolicy {
         authorizationCode.isNotBlank()
 
     fun configurationError(config: SmtpRuntimeConfig): String? = when {
-        !config.enabled -> "转发开关已关闭"
-        SmtpConfig.normalizeQqEmail(config.senderEmail) == null -> "QQ 邮箱格式不正确"
-        SmtpConfig.normalizeRecipientEmail(config.recipientEmail) == null -> "收件邮箱格式不正确"
-        config.authorizationCode.isBlank() -> "尚未配置 SMTP 授权码"
+        !config.enabled -> "DISABLED"
+        SmtpConfig.normalizeQqEmail(config.senderEmail) == null -> "INVALID_SENDER"
+        SmtpConfig.normalizeRecipientEmail(config.recipientEmail) == null -> "INVALID_RECIPIENT"
+        config.authorizationCode.isBlank() -> "MISSING_CREDENTIAL"
         else -> null
     }
 }

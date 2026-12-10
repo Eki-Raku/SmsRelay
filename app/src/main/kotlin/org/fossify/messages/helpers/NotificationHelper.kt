@@ -44,7 +44,8 @@ class NotificationHelper(private val context: Context) {
         threadId: Long,
         bitmap: Bitmap?,
         sender: String?,
-        alertOnlyOnce: Boolean = false
+        alertOnlyOnce: Boolean = false,
+        subscriptionId: Int = -1,
     ) {
         val hasCustomNotifications =
             context.config.customNotifications.contains(threadId.toString())
@@ -102,6 +103,7 @@ class NotificationHelper(private val context: Context) {
             val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
                 putExtra(THREAD_ID, threadId)
                 putExtra(THREAD_NUMBER, address)
+                putExtra(org.fossify.messages.receivers.SendStatusReceiver.EXTRA_SUB_ID, subscriptionId)
             }
 
             val replyPendingIntent =
@@ -133,12 +135,8 @@ class NotificationHelper(private val context: Context) {
                 }
 
                 LOCK_SCREEN_SENDER -> {
-                    setContentTitle(sender)
-                    setLargeIcon(largeIcon)
-                    val summaryText = context.getString(R.string.new_message)
-                    setStyle(
-                        NotificationCompat.BigTextStyle().setSummaryText(summaryText).bigText(body)
-                    )
+                    setContentTitle(sender ?: address)
+                    setContentText(context.getString(R.string.new_message))
                 }
             }
 

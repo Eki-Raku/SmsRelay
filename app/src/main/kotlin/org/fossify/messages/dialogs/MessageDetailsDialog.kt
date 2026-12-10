@@ -10,14 +10,14 @@ import org.fossify.commons.extensions.getTimeFormatWithSeconds
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.messages.R
 import org.fossify.messages.extensions.config
-import org.fossify.messages.extensions.subscriptionManagerCompat
+import org.fossify.messages.messaging.activeSmsSubscriptions
 import org.fossify.messages.models.Message
 import org.joda.time.DateTime
 
 class MessageDetailsDialog(val activity: BaseSimpleActivity, val message: Message) : BasePropertiesDialog(activity) {
     init {
         @SuppressLint("MissingPermission")
-        val availableSIMs = activity.subscriptionManagerCompat().activeSubscriptionInfoList.orEmpty()
+        val availableSIMs = activity.activeSmsSubscriptions().orEmpty()
 
         addProperty(message.getSenderOrReceiverLabel(), message.getSenderOrReceiverPhoneNumbers())
         if (availableSIMs.count() > 1) {

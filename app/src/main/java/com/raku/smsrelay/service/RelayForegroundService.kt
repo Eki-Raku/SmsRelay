@@ -15,6 +15,12 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import org.fossify.messages.activities.MainActivity
 import org.fossify.messages.R
+import com.raku.smsrelay.RelayRuntime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * 后台常驻前台服务。
@@ -24,15 +30,32 @@ import org.fossify.messages.R
  * 转发逻辑全部走 SmsReceiver -> Room -> WorkManager。
  */
 class RelayForegroundService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val settings by lazy { RelayRuntime.get(this).settingsRepository.settings }
+
+    override fun onCreate() {
+        super.onCreate()
+        scope.launch {
+            settings.collect {
+                if (!it.backgroundResidentEnabled) stopSelf()
+                else startAsForeground()
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!settings.value.backgroundResidentEnabled) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         startAsForeground()
         return START_STICKY
     }
 
     override fun onDestroy() {
-        // START_STICKY：系统会尝试重建服务；这里仅在显式停止时被调用。
+        scope.cancel()
         super.onDestroy()
     }
 
@@ -53,10 +76,10 @@ class RelayForegroundService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "短信转发服务",
+            getString(R.string.relay_service_channel),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "保持短信转发服务在后台运行"
+            description = getString(R.string.relay_service_channel_description)
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -71,8 +94,8 @@ class RelayForegroundService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_sms)
-            .setContentTitle("短信转发服务运行中")
-            .setContentText("收到短信后会自动发送到 QQ 邮箱")
+            .setContentTitle(getString(R.string.relay_service_running))
+            .setContentText(getString(if (settings.value.enabled) R.string.relay_service_enabled else R.string.relay_service_disabled))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setShowWhen(false)

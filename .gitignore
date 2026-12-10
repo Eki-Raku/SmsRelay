@@ -27,3 +27,8 @@ fastlane/report.xml
 *.p12
 *.pfx
 *.apk
+
+# Private local notes, retired relay prototype and run artifacts
+/.workbuddy/
+/TEST_REPORT.md
+/relay/

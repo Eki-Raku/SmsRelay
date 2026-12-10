@@ -2,14 +2,10 @@ package org.fossify.messages.models
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
-import androidx.room.Index
-import androidx.room.PrimaryKey
 
-@Entity(
-    tableName = "recycle_bin_messages",
-    indices = [(Index(value = ["id"], unique = true))]
-)
+@Entity(tableName = "recycle_bin_messages", primaryKeys = ["id", "source"])
 data class RecycleBinMessage(
-    @PrimaryKey val id: Long,
-    @ColumnInfo(name = "deleted_ts") var deletedTS: Long
+    val id: Long,
+    @ColumnInfo(name = "deleted_ts") val deletedTS: Long,
+    val source: Int,
 )

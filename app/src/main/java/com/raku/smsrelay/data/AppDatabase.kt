@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ForwardMessageEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -23,7 +23,30 @@ abstract class AppDatabase : RoomDatabase() {
                 context.applicationContext,
                 AppDatabase::class.java,
                 name,
-            ).addMigrations(MIGRATION_1_2).build()
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addCallback(object : Callback() {
+                    override fun onOpen(db: SupportSQLiteDatabase) {
+                        db.execSQL("PRAGMA secure_delete = ON")
+                    }
+                }).build()
+
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("PRAGMA secure_delete = ON")
+                db.execSQL("ALTER TABLE forward_messages ADD COLUMN configVersion INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE forward_messages ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""
+                    UPDATE forward_messages
+                    SET body = '', sender = '', subscriptionId = NULL, simLabel = NULL,
+                        lastError = CASE WHEN status = 'SENDING' THEN 'SMTP_UNKNOWN' END,
+                        status = CASE
+                            WHEN status = 'SENDING' THEN 'UNKNOWN'
+                            WHEN status IN ('PENDING', 'RETRY', 'FAILED') THEN 'INVALIDATED'
+                            ELSE status
+                        END
+                """.trimIndent())
+            }
+        }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

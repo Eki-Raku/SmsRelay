@@ -5,14 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import com.raku.smsrelay.RelayRuntime
-import org.fossify.commons.extensions.baseConfig
+import com.raku.smsrelay.receiver.SmsParser
 import org.fossify.commons.extensions.getMyContactsCursor
-import org.fossify.commons.extensions.isNumberBlocked
-import org.fossify.commons.helpers.ContactLookupResult
 import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.PhoneNumber
 import org.fossify.commons.models.SimpleContact
+import org.fossify.messages.extensions.SmsInsertResult
 import org.fossify.messages.extensions.getConversations
 import org.fossify.messages.extensions.getNameFromAddress
 import org.fossify.messages.extensions.getNotificationBitmap
@@ -23,7 +22,7 @@ import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.extensions.shouldUnarchive
 import org.fossify.messages.extensions.showReceivedMessageNotification
 import org.fossify.messages.extensions.updateConversationArchivedStatus
-import org.fossify.messages.helpers.ReceiverUtils.isMessageFilteredOut
+import org.fossify.messages.helpers.ReceiverUtils.isBlockedSms
 import org.fossify.messages.helpers.refreshConversations
 import org.fossify.messages.helpers.refreshMessages
 import org.fossify.messages.models.Message
@@ -46,18 +45,11 @@ class SmsReceiver : BroadcastReceiver() {
                 val status = parts.last().status
                 val body = buildString { parts.forEach { append(it.messageBody.orEmpty()) } }
 
-                if (isMessageFilteredOut(appContext, body)) return@ensureBackgroundThread
-                if (appContext.isNumberBlocked(address)) return@ensureBackgroundThread
-                if (appContext.baseConfig.blockUnknownNumbers) {
-                    val privateCursor =
-                        appContext.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-                    val result = SimpleContactsHelper(appContext).existsSync(address, privateCursor)
-                    if (result == ContactLookupResult.NotFound) return@ensureBackgroundThread
-                }
+                if (isBlockedSms(appContext, address, body)) return@ensureBackgroundThread
 
                 val date = System.currentTimeMillis()
                 val threadId = appContext.getThreadId(address)
-                val subscriptionId = intent.getIntExtra("subscription", -1)
+                val subscriptionId = SmsParser.subscriptionId(intent) ?: -1
 
                 handleMessageSync(
                     context = appContext,
@@ -69,7 +61,7 @@ class SmsReceiver : BroadcastReceiver() {
                     subscriptionId = subscriptionId,
                     status = status
                 ) {
-                    RelayRuntime.acceptDeliveredSms(appContext, intent, parts)
+                    RelayRuntime.acceptDeliveredSms(appContext, intent, parts, it)
                 }
             } finally {
                 pending.finish()
@@ -88,9 +80,9 @@ class SmsReceiver : BroadcastReceiver() {
         type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
         subscriptionId: Int,
         status: Int,
-        onLocalInsert: () -> Unit
+        onLocalInsert: (Boolean) -> Unit
     ) {
-        val newMessageId = context.insertNewSMS(
+        val insertion = context.insertNewSMS(
             address = address,
             subject = subject,
             body = body,
@@ -101,7 +93,8 @@ class SmsReceiver : BroadcastReceiver() {
             subscriptionId = subscriptionId
         )
 
-        if (newMessageId > 0L) onLocalInsert()
+        onLocalInsert(insertion is SmsInsertResult.Saved)
+        val newMessageId = (insertion as? SmsInsertResult.Saved)?.id ?: return
 
         context.getConversations(threadId).firstOrNull()?.let { conv ->
             runCatching { context.insertOrUpdateConversation(conv) }
@@ -164,7 +157,8 @@ class SmsReceiver : BroadcastReceiver() {
             senderName = senderName,
             body = body,
             threadId = threadId,
-            bitmap = bitmap
+            bitmap = bitmap,
+            subscriptionId = subscriptionId,
         )
     }
 }

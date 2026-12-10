@@ -9,6 +9,7 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import org.fossify.messages.helpers.Converters
+import org.fossify.messages.messaging.SmsSendReceipt
 import org.fossify.messages.interfaces.AttachmentsDao
 import org.fossify.messages.interfaces.ConversationsDao
 import org.fossify.messages.interfaces.DraftsDao
@@ -28,9 +29,10 @@ import org.fossify.messages.models.RecycleBinMessage
         MessageAttachment::class,
         Message::class,
         RecycleBinMessage::class,
-        Draft::class
+        Draft::class,
+        SmsSendReceipt::class
     ],
-    version = 11
+    version = 12
 )
 @TypeConverters(Converters::class)
 abstract class MessagesDatabase : RoomDatabase() {
@@ -67,7 +69,7 @@ abstract class MessagesDatabase : RoomDatabase() {
                             .addMigrations(MIGRATION_7_8)
                             .addMigrations(MIGRATION_8_9)
                             .addMigrations(MIGRATION_9_10)
-                            .addMigrations(MIGRATION_10_11)
+                            .addMigrations(MIGRATION_10_11, MIGRATION_11_12)
                             .build()
                     }
                 }
@@ -172,6 +174,39 @@ abstract class MessagesDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS `index_messages_thread_id_date` " +
                         "ON `messages` (`thread_id`, `date`)"
                 )
+            }
+        }
+
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE messages_v12 (
+                    id INTEGER NOT NULL, body TEXT NOT NULL, type INTEGER NOT NULL, status INTEGER NOT NULL,
+                    participants TEXT NOT NULL, date INTEGER NOT NULL, read INTEGER NOT NULL,
+                    thread_id INTEGER NOT NULL, is_mms INTEGER NOT NULL, attachment TEXT,
+                    sender_phone_number TEXT NOT NULL, sender_name TEXT NOT NULL, sender_photo_uri TEXT NOT NULL,
+                    subscription_id INTEGER NOT NULL, is_scheduled INTEGER NOT NULL,
+                    PRIMARY KEY(id, is_mms, is_scheduled)
+                )""".trimIndent())
+                db.execSQL("""INSERT INTO messages_v12
+                    SELECT id, body, type, status, participants, date, read, thread_id, is_mms, attachment,
+                        sender_phone_number, sender_name, sender_photo_uri, subscription_id, is_scheduled
+                    FROM messages WHERE id != 0 OR is_scheduled = 1""".trimIndent())
+                db.execSQL("DROP TABLE messages")
+                db.execSQL("ALTER TABLE messages_v12 RENAME TO messages")
+                db.execSQL("CREATE INDEX index_messages_thread_id_date ON messages(thread_id, date)")
+                db.execSQL("""CREATE TABLE recycle_bin_v12 (
+                    id INTEGER NOT NULL, deleted_ts INTEGER NOT NULL, source INTEGER NOT NULL,
+                    PRIMARY KEY(id, source)
+                )""".trimIndent())
+                // The old cache could already be overwritten by the other provider.
+                // Retain the marker, but do not bind it to any provider row.
+                db.execSQL("INSERT INTO recycle_bin_v12 SELECT id, deleted_ts, -1 FROM recycle_bin_messages")
+                db.execSQL("DROP TABLE recycle_bin_messages")
+                db.execSQL("ALTER TABLE recycle_bin_v12 RENAME TO recycle_bin_messages")
+                db.execSQL("""CREATE TABLE sms_send_receipts (
+                    messageId INTEGER NOT NULL PRIMARY KEY, token TEXT NOT NULL,
+                    parts TEXT NOT NULL, createdAt INTEGER NOT NULL
+                )""".trimIndent())
             }
         }
     }

@@ -1,12 +1,11 @@
 package org.fossify.messages.receivers
 
-import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Telephony.Sms
-import org.fossify.commons.helpers.ensureBackgroundThread
+import org.fossify.messages.messaging.SmsSendReceipts
 import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.extensions.messagingUtils
 import org.fossify.messages.helpers.refreshMessages
@@ -17,7 +16,9 @@ class SmsStatusDeliveredReceiver : SendStatusReceiver() {
     private var status: Int = Sms.Sent.STATUS_NONE
 
     override fun updateAndroidDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
-        val messageUri: Uri? = intent.data
+        val messageUri = intent.data ?: return
+        val messageId = messageUri.lastPathSegment?.toLongOrNull() ?: return
+        if (!SmsSendReceipts.isCurrent(context, messageId, intent.getStringExtra(EXTRA_SEND_TOKEN))) return
         val smsMessage = context.messagingUtils.getSmsMessageFromDeliveryReport(intent) ?: return
 
         try {
@@ -68,33 +69,14 @@ class SmsStatusDeliveredReceiver : SendStatusReceiver() {
             put(Sms.Sent.DATE_SENT, timeSentInMillis)
         }
 
-        if (messageUri != null) {
-            resolver.update(messageUri, values, null, null)
-        } else {
-            // mark latest sms as delivered, need to check if this is still necessary (or reliable)
-            val cursor = resolver.query(Sms.Sent.CONTENT_URI, null, null, null, "date desc")
-            cursor?.use {
-                if (cursor.moveToFirst()) {
-                    @SuppressLint("Range")
-                    val id = cursor.getString(cursor.getColumnIndex(Sms.Sent._ID))
-                    val selection = "${Sms._ID} = ?"
-                    val selectionArgs = arrayOf(id.toString())
-                    resolver.update(Sms.Sent.CONTENT_URI, values, selection, selectionArgs)
-                }
-            }
-        }
+        resolver.update(messageUri ?: return, values, null, null)
     }
 
     override fun updateAppDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
-        val messageUri: Uri? = intent.data
-        if (messageUri != null) {
-            val messageId = messageUri.lastPathSegment?.toLong() ?: 0L
-            ensureBackgroundThread {
-                if (status != Sms.Sent.STATUS_NONE) {
-                    context.messagesDB.updateStatus(messageId, status)
-                }
-                refreshMessages()
-            }
+        val messageId = intent.data?.lastPathSegment?.toLongOrNull() ?: return
+        if (status != Sms.Sent.STATUS_NONE) {
+            context.messagesDB.updateStatus(messageId, status)
         }
+        refreshMessages()
     }
 }

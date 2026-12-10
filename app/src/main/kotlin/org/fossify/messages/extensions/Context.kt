@@ -207,7 +207,6 @@ fun Context.getMessages(
 
     messages = messages
         .filter { it.participants.isNotEmpty() }
-        .filterNot { it.isScheduled && it.millis() < System.currentTimeMillis() }
         .sortedWith(compareBy<Message> { it.date }.thenBy { it.id })
         .takeLast(limit)
         .toMutableList() as ArrayList<Message>
@@ -236,8 +235,7 @@ fun Context.getMMS(
     var selectionArgs: Array<String>? = null
 
     if (threadId == null && dateFrom != -1) {
-        // Should not multiply 1000 here, because date in mms's database is different from sms's.
-        selection = "${Sms.DATE} < ${dateFrom.toLong()}"
+        selection = "${Mms.DATE} < ${dateFrom.toLong()}"
     } else if (threadId != null && dateFrom == -1) {
         selection = "${Sms.THREAD_ID} = ?"
         selectionArgs = arrayOf(threadId.toString())
@@ -560,18 +558,13 @@ fun Context.getMmsAttachment(id: Long): MessageAttachment {
     return messageAttachment
 }
 
-fun Context.getLatestMMS(): Message? {
-    val sortOrder = "${Mms.DATE} DESC LIMIT 1"
-    return getMMS(sortOrder = sortOrder).firstOrNull()
-}
-
 fun Context.getMMS(messageUri: Uri): Message? {
     return getMMS(uri = messageUri).firstOrNull()
 }
 
 fun Context.getThreadSnippet(threadId: Long): String {
-    val sortOrder = "${Mms.DATE} DESC LIMIT 1"
-    val latestMms = getMMS(threadId, sortOrder).firstOrNull()
+    val mmsSortOrder = "${Mms.DATE} DESC LIMIT 1"
+    val latestMms = getMMS(threadId, mmsSortOrder).firstOrNull()
     var snippet = latestMms?.body ?: ""
 
     val uri = Sms.CONTENT_URI
@@ -582,10 +575,10 @@ fun Context.getThreadSnippet(threadId: Long): String {
     val selection = "${Sms.THREAD_ID} = ? AND ${Sms.DATE} > ?"
     val selectionArgs = arrayOf(
         threadId.toString(),
-        latestMms?.date?.toString() ?: "0"
+        (latestMms?.millis() ?: 0L).toString()
     )
     try {
-        val cursor = contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
+        val cursor = contentResolver.query(uri, projection, selection, selectionArgs, "${Sms.DATE} DESC LIMIT 1")
         cursor?.use {
             if (cursor.moveToFirst()) {
                 snippet = cursor.getStringValue(Sms.BODY)
@@ -818,6 +811,14 @@ fun Context.getNameAndPhotoFromPhoneNumber(number: String): NamePhoto {
     return result
 }
 
+sealed interface SmsInsertResult {
+    data class Saved(val id: Long) : SmsInsertResult
+    data object Failed : SmsInsertResult
+}
+
+internal fun smsInsertResult(providerId: String?): SmsInsertResult =
+    providerId?.toLongOrNull()?.takeIf { it > 0 }?.let(SmsInsertResult::Saved) ?: SmsInsertResult.Failed
+
 fun Context.insertNewSMS(
     address: String,
     subject: String,
@@ -827,7 +828,7 @@ fun Context.insertNewSMS(
     threadId: Long,
     type: Int,
     subscriptionId: Int,
-): Long {
+): SmsInsertResult {
     val uri = Sms.CONTENT_URI
     val contentValues = ContentValues().apply {
         put(Sms.ADDRESS, address)
@@ -842,9 +843,9 @@ fun Context.insertNewSMS(
 
     return try {
         val newUri = contentResolver.insert(uri, contentValues)
-        newUri?.lastPathSegment?.toLong() ?: 0L
+        smsInsertResult(newUri?.lastPathSegment)
     } catch (_: Exception) {
-        0L
+        SmsInsertResult.Failed
     }
 }
 
@@ -930,17 +931,17 @@ fun Context.restoreAllMessagesFromRecycleBinForConversation(threadId: Long) {
     messagesDB.deleteThreadMessagesFromRecycleBin(threadId)
 }
 
-fun Context.moveMessageToRecycleBin(id: Long) {
+fun Context.moveMessageToRecycleBin(id: Long, isMms: Boolean) {
     try {
-        messagesDB.insertRecycleBinEntry(RecycleBinMessage(id, System.currentTimeMillis()))
+        messagesDB.insertRecycleBinEntry(RecycleBinMessage(id, System.currentTimeMillis(), if (isMms) 1 else 0))
     } catch (e: Exception) {
         showErrorToast(e)
     }
 }
 
-fun Context.restoreMessageFromRecycleBin(id: Long) {
+fun Context.restoreMessageFromRecycleBin(id: Long, isMms: Boolean) {
     try {
-        messagesDB.deleteFromRecycleBin(id)
+        messagesDB.deleteFromRecycleBin(id, isMms)
     } catch (e: Exception) {
         showErrorToast(e)
     }
@@ -979,7 +980,7 @@ fun Context.deleteMessage(id: Long, isMMS: Boolean) {
     val selectionArgs = arrayOf(id.toString())
     try {
         contentResolver.delete(uri, selection, selectionArgs)
-        messagesDB.delete(id)
+        messagesDB.delete(id, isMMS)
     } catch (e: Exception) {
         showErrorToast(e)
     }
@@ -987,7 +988,7 @@ fun Context.deleteMessage(id: Long, isMMS: Boolean) {
 
 fun Context.deleteScheduledMessage(messageId: Long) {
     try {
-        messagesDB.delete(messageId)
+        messagesDB.deleteScheduled(messageId)
     } catch (e: Exception) {
         showErrorToast(e)
     }
@@ -1002,7 +1003,7 @@ fun Context.markMessageRead(id: Long, isMMS: Boolean) {
     val selection = "${Sms._ID} = ?"
     val selectionArgs = arrayOf(id.toString())
     contentResolver.update(uri, contentValues, selection, selectionArgs)
-    messagesDB.markRead(id)
+    messagesDB.markRead(id, isMMS)
 }
 
 fun Context.markThreadMessagesRead(threadId: Long) {
@@ -1067,6 +1068,7 @@ fun Context.showReceivedMessageNotification(
     body: String,
     threadId: Long,
     bitmap: Bitmap?,
+    subscriptionId: Int = -1,
 ) {
     Handler(Looper.getMainLooper()).post {
         notificationHelper.showMessageNotification(
@@ -1076,7 +1078,8 @@ fun Context.showReceivedMessageNotification(
             body = body,
             threadId = threadId,
             bitmap = bitmap,
-            sender = senderName
+            sender = senderName,
+            subscriptionId = subscriptionId,
         )
     }
 }
@@ -1325,27 +1328,6 @@ fun Context.updateScheduledMessagesThreadId(messages: List<Message>, newThreadId
     messagesDB.insertMessages(*scheduledMessages)
 }
 
-fun Context.clearExpiredScheduledMessages(threadId: Long, messagesToDelete: List<Message>? = null) {
-    val messages = messagesToDelete ?: messagesDB.getScheduledThreadMessages(threadId)
-    val cutoff = System.currentTimeMillis() - 1.minutes.inWholeMilliseconds
-
-    try {
-        messages.filter { it.isScheduled && it.millis() < cutoff }.forEach { msg ->
-            messagesDB.delete(msg.id)
-        }
-        if (messages.filterNot { it.isScheduled && it.millis() < cutoff }.isEmpty()) {
-            // delete empty temporary thread
-            val conversation = conversationsDB.getConversationWithThreadId(threadId)
-            if (conversation != null && conversation.isScheduled) {
-                conversationsDB.deleteThreadId(threadId)
-            }
-        }
-    } catch (e: Exception) {
-        e.printStackTrace()
-        return
-    }
-}
-
 fun Context.rescheduleAllScheduledMessages() {
     val scheduledMessages = try {
         messagesDB.getAllScheduledMessages()
@@ -1353,7 +1335,7 @@ fun Context.rescheduleAllScheduledMessages() {
         return
     }
 
-    scheduledMessages.forEach { message ->
+    scheduledMessages.filter { it.type == Sms.MESSAGE_TYPE_QUEUED }.forEach { message ->
         runCatching { scheduleMessage(message) }
     }
 }
@@ -1367,9 +1349,9 @@ fun Context.shouldUnarchive(): Boolean {
 }
 
 fun Context.copyToUri(src: Uri, dst: Uri) {
-    contentResolver.openInputStream(src)?.use { input ->
-        contentResolver.openOutputStream(dst, "rwt")?.use { out ->
-            input.copyTo(out)
+    checkNotNull(contentResolver.openInputStream(src)).use { input ->
+        checkNotNull(contentResolver.openOutputStream(dst, "rwt")).use { output ->
+            input.copyTo(output)
         }
     }
 }

@@ -11,6 +11,7 @@ import org.fossify.messages.messaging.SmsException.Companion.ERROR_SENDING_MESSA
 import org.fossify.messages.receivers.SendStatusReceiver
 import org.fossify.messages.receivers.SmsStatusDeliveredReceiver
 import org.fossify.messages.receivers.SmsStatusSentReceiver
+import java.util.UUID
 
 /** Class that sends chat message via SMS. */
 class SmsSender(val app: Application) {
@@ -55,6 +56,9 @@ class SmsSender(val app: Application) {
     ) {
         val smsManager = getSmsManager(subId)
         val messageCount = messages.size
+        val messageId = checkNotNull(messageUri.lastPathSegment?.toLongOrNull())
+        val token = UUID.randomUUID().toString()
+        SmsSendReceipts.begin(app, messageId, token, messageCount)
         val deliveryIntents = ArrayList<PendingIntent?>(messageCount)
         val sentIntents = ArrayList<PendingIntent>(messageCount)
 
@@ -71,7 +75,7 @@ class SmsSender(val app: Application) {
                     PendingIntent.getBroadcast(
                         app,
                         partId,
-                        getDeliveredStatusIntent(messageUri, subId),
+                        getDeliveredStatusIntent(messageUri, subId, token),
                         flags
                     )
                 )
@@ -82,7 +86,7 @@ class SmsSender(val app: Application) {
                 PendingIntent.getBroadcast(
                     app,
                     partId,
-                    getSendStatusIntent(messageUri, subId),
+                    getSendStatusIntent(messageUri, subId, token, i),
                     flags
                 )
             )
@@ -109,15 +113,18 @@ class SmsSender(val app: Application) {
         }
     }
 
-    private fun getSendStatusIntent(requestUri: Uri, subId: Int): Intent {
-        val intent = Intent(SendStatusReceiver.SMS_SENT_ACTION, requestUri, app, SmsStatusSentReceiver::class.java)
+    private fun getSendStatusIntent(requestUri: Uri, subId: Int, token: String, part: Int): Intent {
+        val intent = Intent("${SendStatusReceiver.SMS_SENT_ACTION}.$token", requestUri, app, SmsStatusSentReceiver::class.java)
         intent.putExtra(SendStatusReceiver.EXTRA_SUB_ID, subId)
+        intent.putExtra(SendStatusReceiver.EXTRA_SEND_TOKEN, token)
+        intent.putExtra(SendStatusReceiver.EXTRA_SEND_PART, part)
         return intent
     }
 
-    private fun getDeliveredStatusIntent(requestUri: Uri, subId: Int): Intent {
-        val intent = Intent(SendStatusReceiver.SMS_DELIVERED_ACTION, requestUri, app, SmsStatusDeliveredReceiver::class.java)
+    private fun getDeliveredStatusIntent(requestUri: Uri, subId: Int, token: String): Intent {
+        val intent = Intent("${SendStatusReceiver.SMS_DELIVERED_ACTION}.$token", requestUri, app, SmsStatusDeliveredReceiver::class.java)
         intent.putExtra(SendStatusReceiver.EXTRA_SUB_ID, subId)
+        intent.putExtra(SendStatusReceiver.EXTRA_SEND_TOKEN, token)
         return intent
     }
 

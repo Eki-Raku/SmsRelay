@@ -25,6 +25,7 @@
         android:id="@+id/settings_nested_scrollview"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:clipToPadding="false"
         android:fillViewport="true"
         android:scrollbars="none"
         app:layout_behavior="@string/appbar_scrolling_view_behavior">
@@ -35,11 +36,73 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <Button
+            <!-- Highlighted Inset Grouped Relay Hero Entry Card -->
+            <LinearLayout
                 android:id="@+id/relay_settings"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/relay_settings" />
+                android:layout_marginTop="4dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="68dp"
+                android:orientation="horizontal"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="14dp">
+
+                <ImageView
+                    android:id="@+id/relay_settings_icon_badge"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:importantForAccessibility="no"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_send_vector"
+                    app:tint="#5856D6" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_marginEnd="14dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/relay_settings_title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/relay_settings"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/relay_settings_subtitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="@string/relay_hero_subtitle"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/relay_settings_status_pill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="4dp"
+                    tools:text="已启用" />
+
+                <TextView
+                    android:id="@+id/relay_settings_chevron"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="›"
+                    android:textSize="22sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_color_customization_section_label"
@@ -48,26 +111,29 @@
                 android:layout_height="wrap_content"
                 android:text="@string/color_customization" />
 
-            <androidx.constraintlayout.widget.ConstraintLayout
-                android:id="@+id/settings_color_customization_holder"
-                style="@style/SettingsHolderTextViewOneLinerStyle"
+            <LinearLayout
+                android:id="@+id/settings_group_color_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_color_customization_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/customize_colors"
-                    app:layout_constraintStart_toStartOf="parent"
-                    app:layout_constraintTop_toTopOf="parent" />
+                <androidx.constraintlayout.widget.ConstraintLayout
+                    android:id="@+id/settings_color_customization_holder"
+                    style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            </androidx.constraintlayout.widget.ConstraintLayout>
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_color_customization_label"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/customize_colors"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toTopOf="parent" />
 
-            <include
-                android:id="@+id/settings_color_customization_divider"
-                layout="@layout/divider" />
+                </androidx.constraintlayout.widget.ConstraintLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_general_settings_label"
@@ -76,120 +142,148 @@
                 android:layout_height="wrap_content"
                 android:text="@string/general_settings" />
 
-            <org.fossify.commons.views.PurchaseThankYouItem
-                android:id="@+id/settings_purchase_thank_you_holder"
+            <LinearLayout
+                android:id="@+id/settings_group_general_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"/>
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-            <RelativeLayout
-                android:id="@+id/settings_use_english_holder"
-                style="@style/SettingsHolderSwitchStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_use_english"
-                    style="@style/SettingsSwitchStyle"
+                <org.fossify.commons.views.PurchaseThankYouItem
+                    android:id="@+id/settings_purchase_thank_you_holder"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/use_english_language" />
+                    android:layout_height="wrap_content" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_use_english_holder"
+                    style="@style/SettingsHolderSwitchStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            <RelativeLayout
-                android:id="@+id/settings_language_holder"
-                style="@style/SettingsHolderTextViewStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_use_english"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/use_english_language" />
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_language_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/language" />
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_language"
-                    style="@style/SettingsTextValueStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_below="@+id/settings_language_label"
-                    tools:text="English" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_language_holder"
+                    style="@style/SettingsHolderTextViewStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            <RelativeLayout
-                android:id="@+id/settings_change_date_time_format_holder"
-                style="@style/SettingsHolderTextViewOneLinerStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_language_label"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/language" />
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_change_date_time_format"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/change_date_and_time_format" />
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_language"
+                        style="@style/SettingsTextValueStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_below="@+id/settings_language_label"
+                        tools:text="English" />
 
-            </RelativeLayout>
+                </RelativeLayout>
 
-            <RelativeLayout
-                android:id="@+id/settings_manage_blocked_numbers_holder"
-                style="@style/SettingsHolderTextViewOneLinerStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_manage_blocked_numbers"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/manage_blocked_numbers" />
+                <RelativeLayout
+                    android:id="@+id/settings_change_date_time_format_holder"
+                    style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_change_date_time_format"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/change_date_and_time_format" />
 
-            <RelativeLayout
-                android:id="@+id/settings_manage_blocked_keywords_holder"
-                style="@style/SettingsHolderTextViewOneLinerStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_manage_blocked_keywords"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/manage_blocked_keywords" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_manage_blocked_numbers_holder"
+                    style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            <RelativeLayout
-                android:id="@+id/settings_font_size_holder"
-                style="@style/SettingsHolderTextViewStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_manage_blocked_numbers"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/manage_blocked_numbers" />
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_font_size_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/font_size" />
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_font_size"
-                    style="@style/SettingsTextValueStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_below="@+id/settings_font_size_label"
-                    tools:text="@string/medium" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_manage_blocked_keywords_holder"
+                    style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            <include
-                android:id="@+id/settings_general_settings_divider"
-                layout="@layout/divider" />
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_manage_blocked_keywords"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/manage_blocked_keywords" />
+
+                </RelativeLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
+
+                <RelativeLayout
+                    android:id="@+id/settings_font_size_holder"
+                    style="@style/SettingsHolderTextViewStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_font_size_label"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/font_size" />
+
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_font_size"
+                        style="@style/SettingsTextValueStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_below="@+id/settings_font_size_label"
+                        tools:text="@string/medium" />
+
+                </RelativeLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_notifications_label"
@@ -198,47 +292,55 @@
                 android:layout_height="wrap_content"
                 android:text="@string/notifications" />
 
-            <RelativeLayout
-                android:id="@+id/settings_customize_notifications_holder"
-                style="@style/SettingsHolderTextViewOneLinerStyle"
+            <LinearLayout
+                android:id="@+id/settings_group_notifications_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_customize_notifications_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/customize_notifications" />
+                <RelativeLayout
+                    android:id="@+id/settings_customize_notifications_holder"
+                    style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_customize_notifications_label"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/customize_notifications" />
 
-            <RelativeLayout
-                android:id="@+id/settings_lock_screen_visibility_holder"
-                style="@style/SettingsHolderTextViewStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_lock_screen_visibility_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/lock_screen_visibility" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_lock_screen_visibility"
-                    style="@style/SettingsTextValueStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_below="@+id/settings_lock_screen_visibility_label"
-                    tools:text="@string/sender_and_message" />
+                <RelativeLayout
+                    android:id="@+id/settings_lock_screen_visibility_holder"
+                    style="@style/SettingsHolderTextViewStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_lock_screen_visibility_label"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/lock_screen_visibility" />
 
-            <include
-                android:id="@+id/settings_notifications_divider"
-                layout="@layout/divider" />
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_lock_screen_visibility"
+                        style="@style/SettingsTextValueStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_below="@+id/settings_lock_screen_visibility_label"
+                        tools:text="@string/sender_and_message" />
+
+                </RelativeLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_outgoing_messages_label"
@@ -247,122 +349,155 @@
                 android:layout_height="wrap_content"
                 android:text="@string/outgoing_messages" />
 
-            <RelativeLayout
-                android:id="@+id/settings_show_character_counter_holder"
-                style="@style/SettingsHolderSwitchStyle"
+            <LinearLayout
+                android:id="@+id/settings_group_outgoing_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_show_character_counter"
-                    style="@style/SettingsSwitchStyle"
+                <RelativeLayout
+                    android:id="@+id/settings_show_character_counter_holder"
+                    style="@style/SettingsHolderSwitchStyle"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/show_character_counter" />
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_show_character_counter"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/show_character_counter" />
 
-            <RelativeLayout
-                android:id="@+id/settings_use_simple_characters_holder"
-                style="@style/SettingsHolderSwitchStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_use_simple_characters"
-                    style="@style/SettingsSwitchStyle"
+                <View
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/use_simple_characters" />
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
-
-            <RelativeLayout
-                android:id="@+id/settings_send_on_enter_holder"
-                style="@style/SettingsHolderSwitchStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_send_on_enter"
-                    style="@style/SettingsSwitchStyle"
+                <RelativeLayout
+                    android:id="@+id/settings_use_simple_characters_holder"
+                    style="@style/SettingsHolderSwitchStyle"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/send_on_enter" />
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_use_simple_characters"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/use_simple_characters" />
 
-            <RelativeLayout
-                android:id="@+id/settings_enable_delivery_reports_holder"
-                style="@style/SettingsHolderSwitchStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_enable_delivery_reports"
-                    style="@style/SettingsSwitchStyle"
+                <View
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/enable_delivery_reports" />
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
-
-            <RelativeLayout
-                android:id="@+id/settings_send_long_message_mms_holder"
-                style="@style/SettingsHolderSwitchStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_send_long_message_mms"
-                    style="@style/SettingsSwitchStyle"
+                <RelativeLayout
+                    android:id="@+id/settings_send_on_enter_holder"
+                    style="@style/SettingsHolderSwitchStyle"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/send_long_message_mms" />
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_send_on_enter"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/send_on_enter" />
 
-            <RelativeLayout
-                android:id="@+id/settings_send_group_message_mms_holder"
-                style="@style/SettingsHolderSwitchStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_send_group_message_mms"
-                    style="@style/SettingsSwitchStyle"
+                <View
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/group_message_mms" />
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_enable_delivery_reports_holder"
+                    style="@style/SettingsHolderSwitchStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            <RelativeLayout
-                android:id="@+id/settings_mms_file_size_limit_holder"
-                style="@style/SettingsHolderTextViewStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_enable_delivery_reports"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/enable_delivery_reports" />
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_mms_file_size_limit_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/mms_file_size_limit" />
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_mms_file_size_limit"
-                    style="@style/SettingsTextValueStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_below="@+id/settings_mms_file_size_limit_label"
-                    tools:text="@string/mms_file_size_limit_none" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_send_long_message_mms_holder"
+                    style="@style/SettingsHolderSwitchStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            <include
-                android:id="@+id/settings_outgoing_messages_divider"
-                layout="@layout/divider" />
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_send_long_message_mms"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/send_long_message_mms" />
+
+                </RelativeLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
+
+                <RelativeLayout
+                    android:id="@+id/settings_send_group_message_mms_holder"
+                    style="@style/SettingsHolderSwitchStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_send_group_message_mms"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/group_message_mms" />
+
+                </RelativeLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
+
+                <RelativeLayout
+                    android:id="@+id/settings_mms_file_size_limit_holder"
+                    style="@style/SettingsHolderTextViewStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_mms_file_size_limit_label"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/mms_file_size_limit" />
+
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_mms_file_size_limit"
+                        style="@style/SettingsTextValueStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_below="@+id/settings_mms_file_size_limit_label"
+                        tools:text="@string/mms_file_size_limit_none" />
+
+                </RelativeLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_archived_messages_label"
@@ -371,24 +506,27 @@
                 android:layout_height="wrap_content"
                 android:text="@string/archived_conversations" />
 
-            <RelativeLayout
-                android:id="@+id/settings_keep_conversations_archived_holder"
-                style="@style/SettingsHolderSwitchStyle"
+            <LinearLayout
+                android:id="@+id/settings_group_archive_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_keep_conversations_archived"
-                    style="@style/SettingsSwitchStyle"
+                <RelativeLayout
+                    android:id="@+id/settings_keep_conversations_archived_holder"
+                    style="@style/SettingsHolderSwitchStyle"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/keep_conversations_archived" />
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_keep_conversations_archived"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/keep_conversations_archived" />
 
-            <include
-                android:id="@+id/settings_archive_divider"
-                layout="@layout/divider" />
+                </RelativeLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_recycle_bin_label"
@@ -397,47 +535,56 @@
                 android:layout_height="wrap_content"
                 android:text="@string/recycle_bin" />
 
-            <RelativeLayout
-                android:id="@+id/settings_use_recycle_bin_holder"
-                style="@style/SettingsHolderSwitchStyle"
+            <LinearLayout
+                android:id="@+id/settings_group_recycle_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_use_recycle_bin"
-                    style="@style/SettingsSwitchStyle"
+                <RelativeLayout
+                    android:id="@+id/settings_use_recycle_bin_holder"
+                    style="@style/SettingsHolderSwitchStyle"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/move_items_into_recycle_bin" />
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_use_recycle_bin"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/move_items_into_recycle_bin" />
 
-            <RelativeLayout
-                android:id="@+id/settings_empty_recycle_bin_holder"
-                style="@style/SettingsHolderTextViewStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_empty_recycle_bin_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/empty_recycle_bin" />
-
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_empty_recycle_bin_size"
-                    style="@style/SettingsTextValueStyle"
+                <View
+                    android:id="@+id/settings_empty_recycle_bin_divider"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_below="@+id/settings_empty_recycle_bin_label"
-                    tools:text="0 B" />
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_empty_recycle_bin_holder"
+                    style="@style/SettingsHolderTextViewStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
 
-            <include
-                android:id="@+id/settings_recycle_bin_divider"
-                layout="@layout/divider" />
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_empty_recycle_bin_label"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/empty_recycle_bin" />
+
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_empty_recycle_bin_size"
+                        style="@style/SettingsTextValueStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_below="@+id/settings_empty_recycle_bin_label"
+                        tools:text="0 B" />
+
+                </RelativeLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_security_label"
@@ -446,24 +593,27 @@
                 android:layout_height="wrap_content"
                 android:text="@string/security" />
 
-            <RelativeLayout
-                android:id="@+id/settings_app_password_protection_holder"
-                style="@style/SettingsHolderSwitchStyle"
+            <LinearLayout
+                android:id="@+id/settings_group_security_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-                <org.fossify.commons.views.MyMaterialSwitch
-                    android:id="@+id/settings_app_password_protection"
-                    style="@style/SettingsSwitchStyle"
+                <RelativeLayout
+                    android:id="@+id/settings_app_password_protection_holder"
+                    style="@style/SettingsHolderSwitchStyle"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/password_protect_whole_app" />
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyMaterialSwitch
+                        android:id="@+id/settings_app_password_protection"
+                        style="@style/SettingsSwitchStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/password_protect_whole_app" />
 
-            <include
-                android:id="@+id/settings_migrating_divider"
-                layout="@layout/divider" />
+                </RelativeLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/settings_migrating_label"
@@ -472,35 +622,47 @@
                 android:layout_height="wrap_content"
                 android:text="@string/migrating" />
 
-            <RelativeLayout
-                android:id="@+id/settings_export_messages_holder"
-                style="@style/SettingsHolderTextViewOneLinerStyle"
+            <LinearLayout
+                android:id="@+id/settings_group_migrating_card"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_export_messages"
-                    style="@style/SettingsTextLabelStyle"
+                <RelativeLayout
+                    android:id="@+id/settings_export_messages_holder"
+                    style="@style/SettingsHolderTextViewOneLinerStyle"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/export_messages" />
+                    android:layout_height="wrap_content">
 
-            </RelativeLayout>
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_export_messages"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/export_messages" />
 
-            <RelativeLayout
-                android:id="@+id/settings_import_messages_holder"
-                style="@style/SettingsHolderTextViewOneLinerStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                </RelativeLayout>
 
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_import_messages"
-                    style="@style/SettingsTextLabelStyle"
+                <View
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/import_messages" />
+                    android:layout_height="1px"
+                    android:layout_marginStart="16dp" />
 
-            </RelativeLayout>
+                <RelativeLayout
+                    android:id="@+id/settings_import_messages_holder"
+                    style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <org.fossify.commons.views.MyTextView
+                        android:id="@+id/settings_import_messages"
+                        style="@style/SettingsTextLabelStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/import_messages" />
+
+                </RelativeLayout>
+            </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

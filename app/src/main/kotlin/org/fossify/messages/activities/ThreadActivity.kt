@@ -85,6 +85,7 @@ import org.fossify.commons.extensions.realScreenSize
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.extensions.showKeyboard
 import org.fossify.commons.extensions.toast
+import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.value
 import org.fossify.commons.extensions.viewBinding
@@ -94,6 +95,8 @@ import org.fossify.commons.helpers.KEY_PHONE
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.NavigationIcon
 import org.fossify.commons.helpers.PERMISSION_READ_PHONE_STATE
+import org.fossify.commons.helpers.PERMISSION_READ_SMS
+import org.fossify.commons.helpers.PERMISSION_SEND_SMS
 import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.helpers.VcfExporter
 import org.fossify.commons.helpers.ensureBackgroundThread
@@ -112,7 +115,6 @@ import org.fossify.messages.dialogs.GroupMessageSendDialog
 import org.fossify.messages.dialogs.InvalidNumberDialog
 import org.fossify.messages.dialogs.RenameConversationDialog
 import org.fossify.messages.dialogs.ScheduleMessageDialog
-import org.fossify.messages.extensions.clearExpiredScheduledMessages
 import org.fossify.messages.extensions.config
 import org.fossify.messages.extensions.conversationsDB
 import org.fossify.messages.extensions.copyToUri
@@ -184,11 +186,16 @@ import org.fossify.messages.messaging.isLongMmsMessage
 import org.fossify.messages.messaging.isShortCodeWithLetters
 import org.fossify.messages.messaging.scheduleMessage
 import org.fossify.messages.messaging.sendMessageCompat
+import org.fossify.messages.messaging.submitScheduledMessage
+import org.fossify.messages.messaging.scheduleMutationLock
+import org.fossify.messages.messaging.requireActiveSmsSubscription
+import org.fossify.messages.messaging.activeSmsSubscriptions
 import org.fossify.messages.models.Attachment
 import org.fossify.messages.models.AttachmentSelection
 import org.fossify.messages.models.Conversation
 import org.fossify.messages.models.Events
 import org.fossify.messages.models.Message
+import org.fossify.messages.models.MessageIdentity
 import org.fossify.messages.models.MessageAttachment
 import org.fossify.messages.models.SIMCard
 import org.fossify.messages.models.ThreadItem
@@ -224,8 +231,11 @@ class ThreadActivity : SimpleActivity() {
 
     private var isScheduledMessage: Boolean = false
     private var isGroupMessageConfirmationVisible = false
-    private var messageToResend: Long? = null
+    private var messageToResend: MessageIdentity? = null
     private var scheduledMessage: Message? = null
+    private var scheduledDraftId: Long? = null
+    private var editingSchedule = false
+    private var sendInProgress = false
     private lateinit var scheduledDateTime: DateTime
 
     private var isAttachmentPickerVisible = false
@@ -259,7 +269,14 @@ class ThreadActivity : SimpleActivity() {
             return
         }
 
-        threadId = intent.getLongExtra(THREAD_ID, 0L)
+        threadId = savedInstanceState?.getLong(THREAD_ID) ?: intent.getLongExtra(THREAD_ID, 0L)
+        restorePendingAttachments(savedInstanceState)
+        scheduledDraftId = savedInstanceState?.getLong("schedule-draft-id")?.takeIf { it != 0L }
+        editingSchedule = savedInstanceState?.getBoolean("schedule-editing") == true
+        savedInstanceState?.getLong("schedule-draft-at")?.takeIf { it > 0 }?.let {
+            scheduledDateTime = DateTime(it)
+            showScheduleMessageDialog()
+        }
         intent.getStringExtra(THREAD_TITLE)?.let {
             binding.threadToolbar.title = it
         }
@@ -273,6 +290,15 @@ class ThreadActivity : SimpleActivity() {
         setupAttachmentPickerView()
         hideAttachmentPicker()
         maybeSetupRecycleBinView()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putLong(THREAD_ID, threadId)
+        scheduledDraftId?.let { outState.putLong("schedule-draft-id", it) }
+        outState.putBoolean("schedule-editing", editingSchedule)
+        if (isScheduledMessage) outState.putLong("schedule-draft-at", scheduledDateTime.millis)
+        savePendingAttachments(outState)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -299,12 +325,14 @@ class ThreadActivity : SimpleActivity() {
             val smsDraft = getSmsDraft(threadId)
             if (smsDraft.isNotEmpty()) {
                 runOnUiThread {
-                    binding.messageHolder.threadTypeMessage.setText(smsDraft)
-                    binding.messageHolder.threadTypeMessage.setSelection(smsDraft.length)
+                    if (binding.messageHolder.threadTypeMessage.text.isNullOrEmpty()) {
+                        binding.messageHolder.threadTypeMessage.setText(smsDraft)
+                        binding.messageHolder.threadTypeMessage.setSelection(smsDraft.length)
+                    }
                 }
             }
 
-            markThreadMessagesRead(threadId)
+            if (hasPermission(PERMISSION_READ_SMS)) runCatching { markThreadMessagesRead(threadId) }
         }
 
         val bottomBarColor = getBottomBarColor()
@@ -342,11 +370,12 @@ class ThreadActivity : SimpleActivity() {
 
     private fun saveDraftMessage() {
         val draftMessage = binding.messageHolder.threadTypeMessage.value
+        val draftThread = threadId
         ensureBackgroundThread {
-            if (draftMessage.isNotEmpty() && getAttachmentSelections().isEmpty()) {
-                saveSmsDraft(draftMessage, threadId)
+            if (draftMessage.isNotEmpty()) {
+                saveSmsDraft(draftMessage, draftThread)
             } else {
-                deleteSmsDraft(threadId)
+                deleteSmsDraft(draftThread)
             }
         }
     }
@@ -409,7 +438,10 @@ class ThreadActivity : SimpleActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
-        if (resultCode != Activity.RESULT_OK) return
+        if (resultCode != Activity.RESULT_OK) {
+            if (requestCode == PICK_SAVE_FILE_INTENT || requestCode == PICK_SAVE_DIR_INTENT) pendingAttachmentsToSave = null
+            return
+        }
         val data = resultData?.data
         messageToResend = null
 
@@ -445,9 +477,7 @@ class ThreadActivity : SimpleActivity() {
             } catch (e: Exception) {
                 emptyList()
             }
-            clearExpiredScheduledMessages(threadId, messages)
             messages = messages
-                .filterNot { it.isScheduled && it.millis() < System.currentTimeMillis() }
                 .toSortedMessages()
             if (messages.size > MESSAGES_LIMIT) {
                 messages = messages.takeLast(MESSAGES_LIMIT)
@@ -490,7 +520,7 @@ class ThreadActivity : SimpleActivity() {
                 messages = getMessages(threadId)
                 if (config.useRecycleBin) {
                     val recycledMessages = messagesDB.getThreadMessagesFromRecycleBin(threadId)
-                    messages = messages.filterNotInByKey(recycledMessages) { it.getStableId() }
+                    messages = messages.filterNotInByKey(recycledMessages) { it.identity }
                 }
                 messages = messages.toSortedMessages()
             }
@@ -692,7 +722,7 @@ class ThreadActivity : SimpleActivity() {
             any is Message && any.isScheduled -> showScheduledMessageInfo(any)
             any is ThreadError -> {
                 binding.messageHolder.threadTypeMessage.setText(any.messageText)
-                messageToResend = any.messageId
+                messageToResend = any.identity
             }
         }
     }
@@ -731,9 +761,9 @@ class ThreadActivity : SimpleActivity() {
                 cancelScheduleSendPendingIntent(messageId)
             } else {
                 if (toRecycleBin) {
-                    moveMessageToRecycleBin(messageId)
+                    moveMessageToRecycleBin(messageId, message.isMMS)
                 } else if (fromRecycleBin) {
-                    restoreMessageFromRecycleBin(messageId)
+                    restoreMessageFromRecycleBin(messageId, message.isMMS)
                 } else {
                     deleteMessage(messageId, message.isMMS)
                 }
@@ -751,9 +781,9 @@ class ThreadActivity : SimpleActivity() {
         }
     }
 
-    private fun jumpToMessage(messageId: Long) {
-        if (messages.any { it.id == messageId }) {
-            val index = threadItems.indexOfFirst { (it as? Message)?.id == messageId }
+    private fun jumpToMessage(identity: MessageIdentity) {
+        if (messages.any { it.identity == identity }) {
+            val index = threadItems.indexOfFirst { (it as? Message)?.identity == identity }
             if (index != -1) binding.threadMessagesList.smoothScrollToPosition(index)
             return
         }
@@ -772,7 +802,7 @@ class ThreadActivity : SimpleActivity() {
                 if (fetchOlderMessages(cutoff).isEmpty() || loops >= 1000) break
                 val messageSnapshot = messages.toSortedMessages()
                 cutoff = messageSnapshot.first().date
-                found = messageSnapshot.any { it.id == messageId }
+                found = messageSnapshot.any { it.identity == identity }
                 loops++
             }
 
@@ -780,7 +810,7 @@ class ThreadActivity : SimpleActivity() {
             runOnUiThread {
                 threadItems = latestThreadItems
                 loadingOlderMessages = false
-                val index = latestThreadItems.indexOfFirst { (it as? Message)?.id == messageId }
+                val index = latestThreadItems.indexOfFirst { (it as? Message)?.identity == identity }
                 getOrCreateThreadAdapter().updateMessages(
                     newMessages = latestThreadItems, scrollPosition = index, smoothScroll = true
                 )
@@ -816,7 +846,7 @@ class ThreadActivity : SimpleActivity() {
     private fun fetchOlderMessages(cutoff: Int): List<Message> {
         val olderFromProvider = getMessages(threadId, cutoff)
         val messageSnapshot = messages.toSortedMessages()
-        val older = olderFromProvider.filterNotInByKey(messageSnapshot) { it.getStableId() }
+        val older = olderFromProvider.filterNotInByKey(messageSnapshot) { it.identity }
 
         if (older.isEmpty()) {
             allMessagesFetched = true
@@ -828,23 +858,21 @@ class ThreadActivity : SimpleActivity() {
     }
 
     private fun loadConversation() {
-        handlePermission(PERMISSION_READ_PHONE_STATE) { granted ->
-            if (granted) {
-                setupButtons()
-                setupConversation()
-                setupCachedMessages {
-                    setupThread {
-                        val searchedMessageId = intent.getLongExtra(SEARCHED_MESSAGE_ID, -1L)
-                        intent.removeExtra(SEARCHED_MESSAGE_ID)
-                        if (searchedMessageId != -1L) {
-                            jumpToMessage(searchedMessageId)
-                        }
-                    }
-                    setupScrollListener()
+        setupButtons()
+        setupConversation()
+        setupCachedMessages {
+            setupThread {
+                val searchedMessageId = intent.getLongExtra(SEARCHED_MESSAGE_ID, -1L)
+                intent.removeExtra(SEARCHED_MESSAGE_ID)
+                if (searchedMessageId != -1L) {
+                    jumpToMessage(MessageIdentity(
+                        searchedMessageId,
+                        intent.getBooleanExtra("searched_is_mms", false),
+                        intent.getBooleanExtra("searched_is_scheduled", false),
+                    ))
                 }
-            } else {
-                finish()
             }
+            setupScrollListener()
         }
     }
 
@@ -856,18 +884,39 @@ class ThreadActivity : SimpleActivity() {
 
     private fun setupButtons() = binding.apply {
         updateTextColors(threadHolder)
-        val textColor = getProperTextColor()
+        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(this@ThreadActivity)
+        com.raku.smsrelay.ui.LiquidGlassFossifyTheme.applyEdgeToEdgeBars(this@ThreadActivity, palette)
+        threadCoordinator.setBackgroundColor(palette.systemBackground)
+        threadHolder.setBackgroundColor(palette.systemBackground)
+        val textColor = palette.label
 
         binding.messageHolder.apply {
-            threadSendMessage.setTextColor(textColor)
-            threadSendMessage.compoundDrawables.forEach {
-                it?.applyColorFilter(textColor)
+            updateSendButtonDrawable()
+            com.raku.smsrelay.ui.LiquidGlassMotion.attachInteractivePress(
+                threadSendMessage,
+                com.raku.smsrelay.ui.LiquidGlassMotion.SCALE_PILL_PRESS,
+            )
+            root.post {
+                val rect = android.graphics.Rect()
+                threadSendMessage.getHitRect(rect)
+                val expandPx = (6f * resources.displayMetrics.density).toInt()
+                rect.inset(-expandPx, -expandPx)
+                root.touchDelegate = android.view.TouchDelegate(rect, threadSendMessage)
             }
 
             confirmManageContacts.applyColorFilter(textColor)
-            threadAddAttachment.applyColorFilter(textColor)
+            com.raku.smsrelay.ui.LiquidGlassFossifyTheme.styleFloatingPillButton(
+                threadAddAttachment,
+                color = 0,
+                sizeDp = 40f,
+            )
+            threadAddAttachment.applyColorFilter(palette.secondaryLabel)
+            threadTypeMessage.background =
+                com.raku.smsrelay.ui.LiquidGlassDrawables.composerCapsule(this@ThreadActivity, palette)
+            threadTypeMessage.setTextColor(palette.label)
+            threadTypeMessage.setHintTextColor(palette.tertiaryLabel)
 
-            val properPrimaryColor = getProperPrimaryColor()
+            val properPrimaryColor = palette.systemBlue
             threadMessagesFastscroller.updateColors(properPrimaryColor)
 
             threadCharacterCounter.beVisibleIf(config.showCharacterCounter)
@@ -886,6 +935,7 @@ class ThreadActivity : SimpleActivity() {
             }
 
             threadSendMessage.isClickable = false
+            checkSendMessageAvailability()
             threadTypeMessage.onTextChangeListener {
                 messageToResend = null
                 checkSendMessageAvailability()
@@ -1074,14 +1124,17 @@ class ThreadActivity : SimpleActivity() {
 
     @SuppressLint("MissingPermission")
     private fun setupSIMSelector() {
-        val availableSIMs = subscriptionManagerCompat().activeSubscriptionInfoList ?: return
+        val availableSIMs = activeSmsSubscriptions() ?: return
+        availableSIMCards.clear()
+        binding.messageHolder.threadSelectSimIcon.beGone()
+        binding.messageHolder.threadSelectSimNumber.beGone()
         if (availableSIMs.size > 1) {
-            availableSIMs.forEachIndexed { index, subscriptionInfo ->
+            availableSIMs.forEach { subscriptionInfo ->
                 var label = subscriptionInfo.displayName?.toString() ?: ""
                 if (subscriptionInfo.number?.isNotEmpty() == true) {
                     label += " (${subscriptionInfo.number})"
                 }
-                val simCard = SIMCard(index + 1, subscriptionInfo.subscriptionId, label)
+                val simCard = SIMCard(subscriptionInfo.simSlotIndex + 1, subscriptionInfo.subscriptionId, label)
                 availableSIMCards.add(simCard)
             }
 
@@ -1096,7 +1149,9 @@ class ThreadActivity : SimpleActivity() {
                 return
             }
 
-            currentSIMCardIndex = getProperSimIndex(availableSIMs, numbers)
+            val requestedSubscription = config.getUseSIMIdAtNumber(numbers.first())
+            currentSIMCardIndex = if (requestedSubscription >= 0 &&
+                availableSIMs.none { it.subscriptionId == requestedSubscription }) -1 else getProperSimIndex(availableSIMs, numbers)
             binding.messageHolder.threadSelectSimIcon.applyColorFilter(getProperTextColor())
             binding.messageHolder.threadSelectSimIcon.beVisible()
             binding.messageHolder.threadSelectSimNumber.beVisible()
@@ -1118,19 +1173,14 @@ class ThreadActivity : SimpleActivity() {
             binding.messageHolder.threadSelectSimNumber.setTextColor(
                 getProperTextColor().getContrastColor()
             )
-            try {
-                @SuppressLint("SetTextI18n")
-                binding.messageHolder.threadSelectSimNumber.text =
-                    (availableSIMCards[currentSIMCardIndex].id).toString()
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
+            binding.messageHolder.threadSelectSimNumber.text =
+                availableSIMCards.getOrNull(currentSIMCardIndex)?.id?.toString() ?: "?"
         }
     }
 
     @SuppressLint("MissingPermission")
     private fun getProperSimIndex(
-        availableSIMs: MutableList<SubscriptionInfo>,
+        availableSIMs: List<SubscriptionInfo>,
         numbers: List<String>,
     ): Int {
         val userPreferredSimId = config.getUseSIMIdAtNumber(numbers.first())
@@ -1341,8 +1391,8 @@ class ThreadActivity : SimpleActivity() {
 
         val subscriptionIdToSimId = HashMap<Int, String>()
         subscriptionIdToSimId[-1] = "?"
-        subscriptionManagerCompat().activeSubscriptionInfoList?.forEachIndexed { index, subscriptionInfo ->
-            subscriptionIdToSimId[subscriptionInfo.subscriptionId] = "${index + 1}"
+        activeSmsSubscriptions()?.forEach { subscriptionInfo ->
+            subscriptionIdToSimId[subscriptionInfo.subscriptionId] = "${subscriptionInfo.simSlotIndex + 1}"
         }
 
         var prevDateTime = 0
@@ -1361,11 +1411,11 @@ class ThreadActivity : SimpleActivity() {
             items.add(message)
 
             if (message.type == Telephony.Sms.MESSAGE_TYPE_FAILED) {
-                items.add(ThreadError(message.id, message.body))
+                items.add(ThreadError(message.identity, message.body))
             }
 
             if (message.type == Telephony.Sms.MESSAGE_TYPE_OUTBOX) {
-                items.add(ThreadSending(message.id))
+                items.add(ThreadSending(message.identity))
             }
 
             if (!message.read) {
@@ -1377,7 +1427,7 @@ class ThreadActivity : SimpleActivity() {
             if (i == cnt - 1 && (message.type == Telephony.Sms.MESSAGE_TYPE_SENT)) {
                 items.add(
                     ThreadSent(
-                        messageId = message.id,
+                        identity = message.identity,
                         delivered = message.status == Telephony.Sms.STATUS_COMPLETE
                     )
                 )
@@ -1535,43 +1585,73 @@ class ThreadActivity : SimpleActivity() {
         checkSendMessageAvailability()
     }
 
-    private fun saveAttachments(resultData: Intent) {
-        applicationContext.contentResolver.takePersistableUriPermission(
-            resultData.data!!, FLAG_GRANT_READ_URI_PERMISSION or FLAG_GRANT_WRITE_URI_PERMISSION
-        )
-        val destinationUri = resultData.data ?: return
-        ensureBackgroundThread {
-            try {
-                if (DocumentsContract.isTreeUri(destinationUri)) {
-                    val outputDir = DocumentFile.fromTreeUri(this, destinationUri)
-                        ?: return@ensureBackgroundThread
-                    pendingAttachmentsToSave?.forEach { attachment ->
-                        val documentFile = outputDir.createFile(
-                            attachment.mimetype,
-                            attachment.filename.takeIf { it.isNotBlank() }
-                                ?: attachment.uriString.getFilenameFromPath()
-                        ) ?: return@forEach
-                        copyToUri(src = attachment.getUri(), dst = documentFile.uri)
-                    }
-                } else {
-                    copyToUri(pendingAttachmentsToSave!!.first().getUri(), resultData.data!!)
-                }
+    private fun savePendingAttachments(state: Bundle) {
+        val attachments = pendingAttachmentsToSave ?: return
+        state.putStringArrayList("attachment-export", ArrayList(attachments.flatMap {
+            listOf(it.uriString, it.mimetype, it.filename)
+        }))
+    }
 
-                toast(org.fossify.commons.R.string.file_saved)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            } finally {
-                pendingAttachmentsToSave = null
+    private fun restorePendingAttachments(state: Bundle?) {
+        pendingAttachmentsToSave = state?.getStringArrayList("attachment-export")?.chunked(3)?.mapNotNull {
+            if (it.size == 3) Attachment(null, 0L, it[0], it[1], 0, 0, it[2]) else null
+        }
+    }
+
+    private fun saveAttachments(resultData: Intent) {
+        val destination = resultData.data ?: return
+        val attachments = pendingAttachmentsToSave.orEmpty()
+        pendingAttachmentsToSave = null
+        if (attachments.isEmpty()) {
+            toast(org.fossify.commons.R.string.unknown_error_occurred)
+            return
+        }
+        val flags = resultData.flags
+        if (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+            val read = flags and FLAG_GRANT_READ_URI_PERMISSION != 0
+            val write = flags and FLAG_GRANT_WRITE_URI_PERMISSION != 0
+            runCatching {
+                when {
+                    read && write -> contentResolver.takePersistableUriPermission(
+                        destination, FLAG_GRANT_READ_URI_PERMISSION or FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                    write -> contentResolver.takePersistableUriPermission(destination, FLAG_GRANT_WRITE_URI_PERMISSION)
+                    read -> contentResolver.takePersistableUriPermission(destination, FLAG_GRANT_READ_URI_PERMISSION)
+                }
             }
+        }
+        ensureBackgroundThread {
+            val directory = runCatching {
+                if (DocumentsContract.isTreeUri(destination)) DocumentFile.fromTreeUri(this, destination) else null
+            }.getOrNull()
+            val saved = if (directory != null) {
+                attachments.count { attachment ->
+                    runCatching {
+                        val name = attachment.filename.ifBlank { attachment.uriString.getFilenameFromPath() }
+                        val output = checkNotNull(directory.createFile(attachment.mimetype, name))
+                        try {
+                            copyToUri(attachment.getUri(), output.uri)
+                        } catch (error: Exception) {
+                            runCatching { output.delete() }
+                            throw error
+                        }
+                    }.isSuccess
+                }
+            } else if (!DocumentsContract.isTreeUri(destination) && attachments.size == 1) {
+                if (runCatching { copyToUri(attachments.first().getUri(), destination) }.isSuccess) 1 else 0
+            } else 0
+            if (saved == attachments.size) toast(org.fossify.commons.R.string.file_saved)
+            else toast(getString(R.string.relay_partial_save, saved, attachments.size))
         }
     }
 
     private fun checkSendMessageAvailability() {
         binding.messageHolder.apply {
-            if (threadTypeMessage.text!!.isNotEmpty() || (getAttachmentSelections().isNotEmpty() && !getAttachmentSelections().any { it.isPending })) {
+            if (!sendInProgress && (threadTypeMessage.text!!.isNotEmpty() ||
+                (getAttachmentSelections().isNotEmpty() && !getAttachmentSelections().any { it.isPending }))) {
                 threadSendMessage.isEnabled = true
                 threadSendMessage.isClickable = true
-                threadSendMessage.alpha = 0.9f
+                threadSendMessage.alpha = 1.0f
             } else {
                 threadSendMessage.isEnabled = false
                 threadSendMessage.isClickable = false
@@ -1583,6 +1663,13 @@ class ThreadActivity : SimpleActivity() {
     }
 
     private fun sendMessage() {
+        if (sendInProgress) return
+        if (!hasPermission(PERMISSION_SEND_SMS)) {
+            handlePermission(PERMISSION_SEND_SMS) { granted ->
+                if (granted) sendMessage() else toast(R.string.relay_send_permission_needed)
+            }
+            return
+        }
         var text = binding.messageHolder.threadTypeMessage.value
         if (text.isEmpty() && getAttachmentSelections().isEmpty()) {
             showErrorToast(getString(org.fossify.commons.R.string.unknown_error_occurred))
@@ -1592,8 +1679,22 @@ class ThreadActivity : SimpleActivity() {
 
         text = removeDiacriticsIfNeeded(text)
 
-        val subscriptionId = availableSIMCards.getOrNull(currentSIMCardIndex)?.subscriptionId
-            ?: SmsManager.getDefaultSmsSubscriptionId()
+        val chosen = availableSIMCards.getOrNull(currentSIMCardIndex)?.subscriptionId
+        val preferred = participants.getAddresses().firstOrNull()?.let { config.getUseSIMIdAtNumber(it) } ?: -1
+        if (chosen == null && preferred >= 0 && activeSmsSubscriptions() == null) {
+            handlePermission(PERMISSION_READ_PHONE_STATE) { granted ->
+                if (granted) {
+                    setupSIMSelector()
+                    sendMessage()
+                } else toast(R.string.relay_choose_sim)
+            }
+            return
+        }
+        val active = activeSmsSubscriptions()
+        val subscriptionId = chosen
+            ?: preferred.takeIf { it >= 0 }
+            ?: active?.singleOrNull()?.subscriptionId
+            ?: -1
 
         if (isScheduledMessage) {
             sendScheduledMessage(text, subscriptionId)
@@ -1635,65 +1736,93 @@ class ThreadActivity : SimpleActivity() {
             return
         }
 
-        refreshedSinceSent = false
-        try {
-            ensureBackgroundThread {
-                val messageId = scheduledMessage?.id ?: generateRandomId()
-                val message = buildScheduledMessage(text, subscriptionId, messageId)
-                if (messages.isEmpty()) {
-                    // create a temporary thread until a real message is sent
-                    threadId = message.threadId
-                    createTemporaryThread(message, message.threadId, conversation)
+        if (sendInProgress) return
+        val isEditing = editingSchedule
+        val messageId = scheduledMessage?.id ?: scheduledDraftId
+            ?: java.util.concurrent.ThreadLocalRandom.current().nextLong(-Int.MAX_VALUE.toLong(), -1)
+                .also { scheduledDraftId = it }
+        val message = buildScheduledMessage(text, subscriptionId, messageId)
+        val cachedConversation = conversation
+        sendInProgress = true
+        checkSendMessageAvailability()
+        ensureBackgroundThread {
+            try {
+                requireActiveSmsSubscription(subscriptionId)
+                synchronized(scheduleMutationLock) {
+                    val previous = messagesDB.getScheduledMessageWithId(message.threadId, messageId)
+                    check(previous?.type != Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+                    if (previous == null || isEditing) {
+                        // A plan can change between SMS and MMS while being edited.
+                        if (previous != null && previous.isMMS != message.isMMS) messagesDB.deleteScheduled(messageId)
+                        messagesDB.insertOrUpdate(message)
+                        try {
+                            scheduleMessage(message)
+                        } catch (error: Exception) {
+                            messagesDB.deleteScheduled(messageId)
+                            if (previous != null) messagesDB.insertOrUpdate(previous)
+                            throw error
+                        }
+                    }
                 }
-                val conversation = conversationsDB.getConversationWithThreadId(threadId)
-                if (conversation != null) {
-                    val nowSeconds = (System.currentTimeMillis() / 1000).toInt()
-                    conversationsDB.insertOrUpdate(
-                        conversation.copy(
-                            date = nowSeconds,
-                            snippet = message.body
-                        )
-                    )
+                if (message.threadId != threadId || cachedConversation == null) {
+                    createTemporaryThread(message, message.threadId, cachedConversation)
                 }
-                scheduleMessage(message)
+                threadId = message.threadId
+                refreshedSinceSent = false
                 insertOrUpdateMessage(message)
-
                 runOnUiThread {
-                    clearCurrentMessage()
-                    hideScheduleSendUi()
-                    scheduledMessage = null
+                    if (!isDestroyed) {
+                        clearCurrentMessage()
+                        saveDraftMessage()
+                        hideScheduleSendUi()
+                        scheduledDraftId = null
+                        scheduledMessage = null
+                        editingSchedule = false
+                    }
+                }
+            } catch (error: Exception) {
+                showErrorToast(error)
+            } finally {
+                runOnUiThread {
+                    sendInProgress = false
+                    if (!isDestroyed) checkSendMessageAvailability()
                 }
             }
-        } catch (e: Exception) {
-            showErrorToast(
-                e.localizedMessage ?: getString(org.fossify.commons.R.string.unknown_error_occurred)
-            )
         }
     }
 
     private fun sendNormalMessage(text: String, subscriptionId: Int) {
+        if (sendInProgress) return
         val addresses = participants.getAddresses()
         val attachments = buildMessageAttachments()
-
-        try {
-            refreshedSinceSent = false
-            sendMessageCompat(text, addresses, subscriptionId, attachments, messageToResend)
-            ensureBackgroundThread {
+        val resend = messageToResend
+        val originalDraft = binding.messageHolder.threadTypeMessage.value
+        val draftThread = threadId
+        sendInProgress = true
+        checkSendMessageAvailability()
+        ensureBackgroundThread {
+            try {
+                refreshedSinceSent = false
+                sendMessageCompat(text, addresses, subscriptionId, attachments, resend)
+                runOnUiThread {
+                    if (!isDestroyed && binding.messageHolder.threadTypeMessage.value == originalDraft &&
+                        buildMessageAttachments() == attachments) {
+                        clearCurrentMessage()
+                        saveDraftMessage()
+                    }
+                }
                 val existingMessages = messages.toSortedMessages()
-                val messages = getMessages(threadId, limit = maxOf(1, attachments.size))
-                    .filterNotInByKey(existingMessages) { it.getStableId() }
-                for (message in messages) {
-                    insertOrUpdateMessage(message)
+                val newMessages = getMessages(draftThread, limit = maxOf(1, attachments.size))
+                    .filterNotInByKey(existingMessages) { it.identity }
+                for (message in newMessages) insertOrUpdateMessage(message)
+            } catch (error: Exception) {
+                showErrorToast(error)
+            } finally {
+                runOnUiThread {
+                    sendInProgress = false
+                    if (!isDestroyed) checkSendMessageAvailability()
                 }
             }
-            clearCurrentMessage()
-
-        } catch (e: Exception) {
-            showErrorToast(e)
-        } catch (e: Error) {
-            showErrorToast(
-                e.localizedMessage ?: getString(org.fossify.commons.R.string.unknown_error_occurred)
-            )
         }
     }
 
@@ -1705,7 +1834,7 @@ class ThreadActivity : SimpleActivity() {
 
     private fun insertOrUpdateMessage(message: Message) {
         val updatedMessages = messages.toSortedMessages().toMutableList()
-        val messageIndex = updatedMessages.indexOfFirst { it.id == message.id }
+        val messageIndex = updatedMessages.indexOfFirst { it.identity == message.identity }
         if (messageIndex != -1) {
             updatedMessages[messageIndex] = message
         } else {
@@ -1828,6 +1957,7 @@ class ThreadActivity : SimpleActivity() {
     }
 
     fun saveMMS(attachments: List<Attachment>) {
+        if (attachments.isEmpty()) return
         pendingAttachmentsToSave = attachments
         if (attachments.size == 1) {
             val attachment = attachments.first()
@@ -1867,7 +1997,7 @@ class ThreadActivity : SimpleActivity() {
         }
 
         val messageSnapshot = messages.toSortedMessages()
-        val lastMaxId = messageSnapshot.filterNot { it.isScheduled }.maxByOrNull { it.id }?.id ?: 0L
+        val previousIds = messageSnapshot.mapTo(HashSet()) { it.identity }
         val providerParticipantsChanged = reconcileProviderParticipants()
         val newThreadId = getThreadId(participants.getAddresses().toSet())
         val newMessages = getMessages(newThreadId, includeScheduledMessages = false)
@@ -1875,22 +2005,21 @@ class ThreadActivity : SimpleActivity() {
             // update scheduled messages with real thread id
             threadId = newThreadId
             updateScheduledMessagesThreadId(
-                messages = messageSnapshot.filter { it.threadId != threadId },
+                messages = messageSnapshot.mapNotNull { messagesDB.getScheduledMessageWithId(it.threadId, it.id) },
                 newThreadId = threadId
             )
         }
 
         messages = newMessages.apply {
             val scheduledMessages = messagesDB.getScheduledThreadMessages(threadId)
-                .filterNot { it.isScheduled && it.millis() < System.currentTimeMillis() }
             addAll(scheduledMessages)
             if (config.useRecycleBin) {
-                val recycledMessages = messagesDB.getThreadMessagesFromRecycleBin(threadId).toSet()
-                removeAll(recycledMessages)
+                val recycledIds = messagesDB.getThreadMessagesFromRecycleBin(threadId).mapTo(HashSet()) { it.identity }
+                removeAll { it.identity in recycledIds }
             }
         }.toSortedMessages()
 
-        messages.filter { !it.isScheduled && !it.isReceivedMessage() && it.id > lastMaxId }
+        messages.filter { !it.isScheduled && !it.isReceivedMessage() && it.identity !in previousIds }
             .forEach { latestMessage ->
                 messagesDB.insertOrIgnore(latestMessage)
             }
@@ -1917,7 +2046,8 @@ class ThreadActivity : SimpleActivity() {
         } else {
             R.string.sms
         }
-        binding.messageHolder.threadSendMessage.setText(stringId)
+        binding.messageHolder.threadSendMessage.contentDescription = getString(stringId)
+        updateSendButtonDrawable()
     }
 
     private fun showScheduledMessageInfo(message: Message) {
@@ -1934,12 +2064,12 @@ class ThreadActivity : SimpleActivity() {
             when (any as Int) {
                 TYPE_DELETE -> cancelScheduledMessageAndRefresh(message.id)
                 TYPE_EDIT -> editScheduledMessage(message)
-                TYPE_SEND -> {
-                    messages = messages.toSortedMessages()
-                        .filterNot { message.id == it.id }
-                    extractAttachments(message)
-                    sendNormalMessage(message.body, message.subscriptionId)
-                    cancelScheduledMessageAndRefresh(message.id)
+                TYPE_SEND -> ensureBackgroundThread {
+                    try {
+                        submitScheduledMessage(message, manual = true)
+                    } catch (error: Exception) {
+                        showErrorToast(error)
+                    }
                 }
             }
         }
@@ -1956,6 +2086,8 @@ class ThreadActivity : SimpleActivity() {
 
     private fun editScheduledMessage(message: Message) {
         scheduledMessage = message
+        scheduledDraftId = message.id
+        editingSchedule = true
         clearCurrentMessage()
         binding.messageHolder.threadTypeMessage.setText(message.body)
         extractAttachments(message)
@@ -2031,21 +2163,32 @@ class ThreadActivity : SimpleActivity() {
     }
 
     private fun updateSendButtonDrawable() {
+        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(this)
+        val isMms = isMmsMessage(binding.messageHolder.threadTypeMessage.text.toString())
         val drawableResId = if (isScheduledMessage) {
             R.drawable.ic_schedule_send_vector
         } else {
-            R.drawable.ic_send_vector
+            R.drawable.ic_send_arrow_up
         }
-        ResourcesCompat.getDrawable(resources, drawableResId, theme)?.apply {
-            applyColorFilter(getProperTextColor())
-            binding.messageHolder.threadSendMessage.setCompoundDrawablesWithIntrinsicBounds(
-                null, this, null, null
+        val icon = ResourcesCompat.getDrawable(resources, drawableResId, theme)?.mutate()?.apply {
+            applyColorFilter(android.graphics.Color.WHITE)
+        }
+        val circleColor = if (isScheduledMessage || isMms) palette.systemBlue else palette.sentSmsBubble
+        binding.messageHolder.threadSendMessage.apply {
+            text = ""
+            setCompoundDrawablesWithIntrinsicBounds(null, null, null, null)
+            background = com.raku.smsrelay.ui.LiquidGlassDrawables.sendCircleWithIcon(
+                context = this@ThreadActivity,
+                circleColor = circleColor,
+                icon = icon,
+                sizeDp = 40f,
             )
+            elevation = 0f
         }
     }
 
     private fun buildScheduledMessage(text: String, subscriptionId: Int, messageId: Long): Message {
-        val threadId = if (messages.isEmpty()) messageId else threadId
+        val threadId = scheduledMessage?.threadId ?: if (editingSchedule || messages.isNotEmpty()) threadId else messageId
         return Message(
             id = messageId,
             body = text,

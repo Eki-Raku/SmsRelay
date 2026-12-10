@@ -21,7 +21,7 @@ import java.io.File
 class MmsSentReceiver : SendStatusReceiver() {
 
     override fun updateAndroidDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
-        val uri = Uri.parse(intent.getStringExtra(EXTRA_CONTENT_URI))
+        val uri = intent.getStringExtra(EXTRA_CONTENT_URI)?.let(Uri::parse) ?: return
         val originalResentMessageId = intent.getLongExtra(EXTRA_ORIGINAL_RESENT_MESSAGE_ID, -1L)
         val messageBox = if (receiverResultCode == Activity.RESULT_OK) {
             Telephony.Mms.MESSAGE_BOX_SENT
@@ -39,14 +39,21 @@ class MmsSentReceiver : SendStatusReceiver() {
             put(Telephony.Mms.MESSAGE_BOX, messageBox)
         }
 
-        try {
-            context.contentResolver.update(uri, values, null, null)
+        val updated = try {
+            if (receiverResultCode == Activity.RESULT_OK) {
+                context.contentResolver.update(uri, values, null, null)
+            } else {
+                context.contentResolver.update(
+                    uri, values, "${Telephony.Mms.MESSAGE_BOX} != ?", arrayOf(Telephony.Mms.MESSAGE_BOX_SENT.toString())
+                )
+            }
         } catch (e: SQLiteException) {
             context.showErrorToast(e)
+            0
         }
 
-        // In case of resent message, delete original to prevent duplication
-        if (originalResentMessageId != -1L) {
+        if (receiverResultCode == Activity.RESULT_OK && updated == 1 &&
+            originalResentMessageId > 0L && uri.lastPathSegment?.toLongOrNull() != originalResentMessageId) {
             context.deleteMessage(originalResentMessageId, true)
         }
 

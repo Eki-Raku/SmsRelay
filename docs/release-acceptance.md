@@ -7,13 +7,21 @@ Fossify 负责默认短信角色、会话、短信和彩信；邮件转发只处
 使用 Android Studio 的 JDK、Android SDK 36 和项目自带的 Gradle Wrapper。在 Windows PowerShell 执行：
 
 ```powershell
-.\gradlew.bat :app:testFossDebugUnitTest :app:assembleFossDebug :app:assembleFossRelease
+.\gradlew.bat :app:testFossDebugUnitTest :app:assembleFossDebug :app:assembleFossRelease :app:lintFossDebug
 if ($LASTEXITCODE -ne 0) { throw "Gradle failed: $LASTEXITCODE" }
 Get-ChildItem app\build\outputs\apk\foss -Recurse -Filter *.apk |
     Get-FileHash -Algorithm SHA256
 ```
 
 macOS/Linux 将 `.\gradlew.bat` 换成 `./gradlew`，用本机 SHA-256 工具记录 APK 摘要。归档提交 SHA、单测结果、两个 APK 的绝对路径和摘要。没有发布签名配置时，Release 产物不能作为覆盖升级证据；不要把密钥或签名配置提交到仓库。
+
+构建后用以下命令核验 0.5.3 正式包和候选 APK 的应用 ID、版本号及签名证书：
+
+```bash
+scripts/verify-release-apk.sh <SDK-build-tools-目录> <0.5.3-正式APK> <候选APK>
+```
+
+Fastlane 的上游商店发布入口已移除。保留 `fastlane/metadata/` 供 Fossify 来源文档引用。保留 `docs/ios26-*` 和 `docs/images/ios26-*` 作为设计资料。`.workbuddy/`、根目录历史 `TEST_REPORT.md`、旧 HTTP 转发原型 `relay/` 和本地运行结果目录 `test-results/` 不纳入 Android 发布。
 
 ## 发布门槛
 

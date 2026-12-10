@@ -20,7 +20,7 @@ object MailEnvelopeFactory {
         val subject = if (message.isTest) {
             "[短信测试] 投递链路正常"
         } else {
-            presentation.mailSubject
+            "[短信信使] 新短信"
         }
         val body = buildString {
             appendLine(if (message.isTest) "SMS RELAY · 链路测试" else "SMS RELAY · 新短信")

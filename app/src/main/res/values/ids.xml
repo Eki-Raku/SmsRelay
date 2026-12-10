@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="tag_base_text_size_sp" type="id" />
+    <item name="tag_motion_lifecycle" type="id" />
+</resources>

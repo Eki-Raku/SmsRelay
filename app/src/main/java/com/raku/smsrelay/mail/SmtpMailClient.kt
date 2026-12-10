@@ -1,7 +1,6 @@
 package com.raku.smsrelay.mail
 
 import android.util.Log
-import org.fossify.messages.BuildConfig
 import com.raku.smsrelay.data.ForwardMessageEntity
 import com.raku.smsrelay.data.SmtpRuntimeConfig
 import jakarta.mail.AuthenticationFailedException
@@ -17,19 +16,26 @@ import org.eclipse.angus.mail.smtp.SMTPSenderFailedException
 import java.io.IOException
 import java.util.Date
 import java.util.Properties
+import java.util.UUID
 
 sealed interface MailSendResult {
     data object Success : MailSendResult
+    data object Invalidated : MailSendResult
+    data class Unknown(val reason: String) : MailSendResult
     data class Retryable(val reason: String) : MailSendResult
     data class PermanentFailure(val reason: String) : MailSendResult
 }
 
-class SmtpMailClient {
-    fun send(config: SmtpRuntimeConfig, message: ForwardMessageEntity): MailSendResult {
+class SmtpMailClient internal constructor(
+    private val transportFactory: (Session) -> Transport,
+) {
+    constructor() : this({ it.getTransport("smtp") })
+    fun send(config: SmtpRuntimeConfig, message: ForwardMessageEntity, maySubmit: () -> Boolean): MailSendResult {
         val envelope = MailEnvelopeFactory.from(message)
         val session = Session.getInstance(createProperties())
         var transport: Transport? = null
 
+        var submitted = false
         return try {
             val mimeMessage = createMimeMessage(
                 session = session,
@@ -37,16 +43,15 @@ class SmtpMailClient {
                 recipientEmail = config.recipientEmail,
                 envelope = envelope,
             )
-            transport = session.getTransport("smtp")
+            if (!maySubmit()) return MailSendResult.Invalidated
+            transport = transportFactory(session)
             transport.connect(SmtpConfig.HOST, SmtpConfig.PORT, config.senderEmail, config.authorizationCode)
+            if (!maySubmit()) return MailSendResult.Invalidated
+            submitted = true
             transport.sendMessage(mimeMessage, mimeMessage.allRecipients)
             MailSendResult.Success
-        } catch (error: AuthenticationFailedException) {
-            classifyFailure(error)
-        } catch (error: MessagingException) {
-            classifyFailure(error)
-        } catch (error: IOException) {
-            classifyFailure(error)
+        } catch (error: Exception) {
+            classifyFailure(error, submitted)
         } finally {
             runCatching { transport?.close() }
         }
@@ -81,51 +86,34 @@ class SmtpMailClient {
         setHeader("Message-ID", "<${envelope.messageId}>")
     }
 
-    internal fun classifyFailure(error: Throwable): MailSendResult {
+    internal fun classifyFailure(error: Throwable, submitted: Boolean = false): MailSendResult {
         val chain = throwableChain(error)
-        if (BuildConfig.DEBUG) {
-            val detail = chain.joinToString(" <- ") { throwable ->
-                if (throwable is AuthenticationFailedException) {
-                    "${throwable::class.java.simpleName}: <redacted>"
-                } else {
-                    "${throwable::class.java.simpleName}: ${throwable.message}"
-                }
-            }
-            Log.w(TAG, "SMTP failure detail: $detail")
-        }
-        if (chain.any { it is AuthenticationFailedException }) {
-            return MailSendResult.PermanentFailure("SMTP 授权码被拒绝" + failureDetail(chain))
-        }
         val responseCode = chain.firstNotNullOfOrNull { throwable ->
             when (throwable) {
                 is SMTPAddressFailedException -> throwable.returnCode
                 is SMTPSenderFailedException -> throwable.returnCode
                 is SMTPSendFailedException -> throwable.returnCode
-                else -> Regex("(?:^|\\s)([45]\\d{2})(?:\\s|$)")
-                    .find(throwable.message.orEmpty())
-                    ?.groupValues
-                    ?.get(1)
-                    ?.toIntOrNull()
-            }
+                else -> null
+            }?.takeIf { it in 400..599 }
         }
-        return when {
-            responseCode in 500..599 -> MailSendResult.PermanentFailure("SMTP 服务器拒绝请求" + failureDetail(chain))
-            responseCode in 400..499 -> MailSendResult.Retryable("SMTP 服务暂时不可用" + failureDetail(chain))
-            chain.any { it is IOException } -> MailSendResult.Retryable("SMTP 网络连接异常" + failureDetail(chain))
-            else -> MailSendResult.Retryable("SMTP 发送失败" + failureDetail(chain))
+        val authentication = chain.any { it is AuthenticationFailedException }
+        val possiblyAccepted = chain.filterIsInstance<jakarta.mail.SendFailedException>()
+            .any { !it.validSentAddresses.isNullOrEmpty() }
+        val category = when {
+            submitted && (possiblyAccepted || responseCode == null) -> "SMTP_UNKNOWN"
+            authentication -> "SMTP_AUTH"
+            responseCode in 500..599 -> "SMTP_REJECTED"
+            responseCode in 400..499 -> "SMTP_TEMPORARY"
+            chain.any { it is IOException } -> "SMTP_NETWORK"
+            else -> "SMTP_TEMPORARY"
         }
-    }
-
-    /**
-     * 在失败原因末尾附带异常类型与摘要，便于自助排障。
-     * release/debug 均生效；授权失败类异常不附带 message，避免泄露凭据相关文本。
-     */
-    private fun failureDetail(chain: List<Throwable>): String {
-        val root = chain.firstOrNull() ?: return ""
-        if (root is AuthenticationFailedException) return ""
-        val message = root.message?.lineSequence()?.firstOrNull().orEmpty().take(160)
-        if (message.isBlank()) return ""
-        return " [${root::class.java.simpleName}: $message]"
+        val reason = "$category:${responseCode ?: 0}:${UUID.randomUUID()}"
+        Log.w(TAG, reason)
+        return when (category) {
+            "SMTP_UNKNOWN" -> MailSendResult.Unknown(reason)
+            "SMTP_AUTH", "SMTP_REJECTED" -> MailSendResult.PermanentFailure(reason)
+            else -> MailSendResult.Retryable(reason)
+        }
     }
 
     private fun throwableChain(root: Throwable): List<Throwable> {

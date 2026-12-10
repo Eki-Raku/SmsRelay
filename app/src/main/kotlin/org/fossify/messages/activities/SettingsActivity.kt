@@ -32,6 +32,7 @@ import org.fossify.commons.models.RadioItem
 import org.fossify.messages.R
 import org.fossify.messages.databinding.ActivitySettingsBinding
 import org.fossify.messages.dialogs.ExportMessagesDialog
+import org.fossify.messages.dialogs.exportMessages
 import org.fossify.messages.extensions.config
 import org.fossify.messages.extensions.emptyMessagesRecycleBin
 import org.fossify.messages.extensions.messagesDB
@@ -70,13 +71,15 @@ class SettingsActivity : SimpleActivity() {
             }
         }
 
-    private var exportMessagesDialog: ExportMessagesDialog? = null
+    private var pendingExportOptions: Int? = null
 
     private val saveDocument =
         registerForActivityResult(ActivityResultContracts.CreateDocument(messagesFileType)) { uri ->
-            if (uri != null) {
+            val options = pendingExportOptions
+            pendingExportOptions = null
+            if (uri != null && options != null) {
                 toast(org.fossify.commons.R.string.exporting)
-                exportMessagesDialog?.exportMessages(uri)
+                exportMessages(this, uri, sms = options and 1 != 0, mms = options and 2 != 0)
             }
         }
 
@@ -84,6 +87,7 @@ class SettingsActivity : SimpleActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingExportOptions = savedInstanceState?.getInt("export-options")?.takeIf { it != 0 }
         setContentView(binding.root)
         binding.relaySettings.setOnClickListener {
             startActivity(Intent(this, com.raku.smsrelay.RelaySettingsActivity::class.java))
@@ -94,6 +98,11 @@ class SettingsActivity : SimpleActivity() {
             scrollingView = binding.settingsNestedScrollview,
             topAppBar = binding.settingsAppbar
         )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingExportOptions?.let { outState.putInt("export-options", it) }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -142,11 +151,14 @@ class SettingsActivity : SimpleActivity() {
         ).forEach {
             it.setTextColor(getProperPrimaryColor())
         }
+
+        com.raku.smsrelay.ui.LiquidGlassFossifyTheme.styleSettingsScreen(this, binding)
     }
 
     private fun setupMessagesExport() {
         binding.settingsExportMessagesHolder.setOnClickListener {
-            exportMessagesDialog = ExportMessagesDialog(this) { fileName ->
+            ExportMessagesDialog(this) { fileName, sms, mms ->
+                pendingExportOptions = (if (sms) 1 else 0) or (if (mms) 2 else 0)
                 saveDocument.launch("$fileName.json")
             }
         }
@@ -246,6 +258,10 @@ class SettingsActivity : SimpleActivity() {
             RadioGroupDialog(this@SettingsActivity, items, config.fontSize) {
                 config.fontSize = it as Int
                 settingsFontSize.text = getFontSizeText()
+                com.raku.smsrelay.ui.LiquidGlassFossifyTheme.styleSettingsScreen(
+                    this@SettingsActivity,
+                    binding,
+                )
             }
         }
     }
@@ -366,6 +382,7 @@ class SettingsActivity : SimpleActivity() {
 
     private fun updateRecycleBinButtons() = binding.apply {
         settingsEmptyRecycleBinHolder.beVisibleIf(config.useRecycleBin)
+        settingsEmptyRecycleBinDivider.beVisibleIf(config.useRecycleBin)
     }
 
     private fun setupEmptyRecycleBin() = binding.apply {

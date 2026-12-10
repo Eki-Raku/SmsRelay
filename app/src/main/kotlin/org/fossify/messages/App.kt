@@ -18,7 +18,7 @@ class App : FossifyApp() {
 
     override fun onCreate() {
         super.onCreate()
-        RelayRuntime.onAppStart(this)
+        RelayRuntime.get(this).startQueueRecovery()
         if (hasPermission(PERMISSION_READ_CONTACTS)) {
             listOf(
                 ContactsContract.Contacts.CONTENT_URI,

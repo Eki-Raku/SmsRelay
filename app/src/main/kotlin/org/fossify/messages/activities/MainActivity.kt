@@ -3,6 +3,7 @@ package org.fossify.messages.activities
 import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
@@ -20,9 +21,8 @@ import org.fossify.commons.extensions.areSystemAnimationsEnabled
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beGoneIf
 import org.fossify.commons.extensions.beVisible
+import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.beVisibleIf
-import org.fossify.commons.extensions.checkAppSideloading
-import org.fossify.commons.extensions.checkWhatsNew
 import org.fossify.commons.extensions.convertToBitmap
 import org.fossify.commons.extensions.fadeIn
 import org.fossify.commons.extensions.formatDateOrTime
@@ -36,9 +36,6 @@ import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.underlineText
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
-import org.fossify.commons.helpers.LICENSE_EVENT_BUS
-import org.fossify.commons.helpers.LICENSE_INDICATOR_FAST_SCROLL
-import org.fossify.commons.helpers.LICENSE_SMS_MMS
 import org.fossify.commons.helpers.LOWER_ALPHA
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
@@ -47,8 +44,6 @@ import org.fossify.commons.helpers.PERMISSION_SEND_SMS
 import org.fossify.commons.helpers.SHORT_ANIMATION_DURATION
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isQPlus
-import org.fossify.commons.models.FAQItem
-import org.fossify.commons.models.Release
 import org.fossify.messages.BuildConfig
 import org.fossify.messages.R
 import org.fossify.messages.adapters.ConversationsAdapter
@@ -56,7 +51,6 @@ import org.fossify.messages.adapters.SearchResultsAdapter
 import org.fossify.messages.databinding.ActivityMainBinding
 import org.fossify.messages.extensions.checkAndDeleteOldRecycleBinMessages
 import org.fossify.messages.extensions.clearAllMessagesIfNeeded
-import org.fossify.messages.extensions.clearExpiredScheduledMessages
 import org.fossify.messages.extensions.config
 import org.fossify.messages.extensions.conversationsDB
 import org.fossify.messages.extensions.getConversations
@@ -83,6 +77,7 @@ class MainActivity : SimpleActivity() {
     private var storedFontSize = 0
     private var lastSearchedText = ""
     private var bus: EventBus? = null
+    private var inboxPermissionSettingsOpened = false
 
     private val binding by viewBinding(ActivityMainBinding::inflate)
 
@@ -91,6 +86,7 @@ class MainActivity : SimpleActivity() {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
         appLaunched(BuildConfig.APPLICATION_ID)
+        com.raku.smsrelay.RelayRuntime.startResident(this, fromBoot = false)
         setupOptionsMenu()
         refreshMenuItems()
 
@@ -100,14 +96,14 @@ class MainActivity : SimpleActivity() {
         clearAllMessagesIfNeeded {
             loadMessages()
         }
-
-        if (checkAppSideloading()) {
-            return
-        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (inboxPermissionSettingsOpened && hasPermission(PERMISSION_READ_SMS)) {
+            inboxPermissionSettingsOpened = false
+            loadMessages()
+        }
         updateMenuColors()
         refreshMenuItems()
 
@@ -124,9 +120,27 @@ class MainActivity : SimpleActivity() {
         }
 
         updateTextColors(binding.mainCoordinator)
-        binding.searchHolder.setBackgroundColor(getProperBackgroundColor())
+        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(this)
+        com.raku.smsrelay.ui.LiquidGlassFossifyTheme.applyEdgeToEdgeBars(this, palette)
+        binding.mainCoordinator.setBackgroundColor(palette.systemBackground)
+        binding.searchHolder.setBackgroundColor(palette.systemBackground)
+        com.raku.smsrelay.ui.LiquidGlassFossifyTheme.styleFloatingPillButton(
+            binding.conversationsFab,
+            palette.systemBlue,
+            elevationDp = 3f,
+        )
+        binding.conversationsFab.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            palette.systemBlue,
+        )
+        binding.conversationsFab.shapeAppearanceModel = binding.conversationsFab.shapeAppearanceModel
+            .toBuilder()
+            .setAllCornerSizes(com.google.android.material.shape.RelativeCornerSize(0.5f))
+            .build()
+        binding.conversationsFab.imageTintList = android.content.res.ColorStateList.valueOf(
+            android.graphics.Color.WHITE,
+        )
 
-        val properPrimaryColor = getProperPrimaryColor()
+        val properPrimaryColor = palette.systemBlue
         binding.noConversationsPlaceholder2.setTextColor(properPrimaryColor)
         binding.noConversationsPlaceholder2.underlineText()
         binding.conversationsFastscroller.updateColors(properPrimaryColor)
@@ -180,7 +194,6 @@ class MainActivity : SimpleActivity() {
                 R.id.show_recycle_bin -> launchRecycleBin()
                 R.id.show_archived -> launchArchivedConversations()
                 R.id.settings -> launchSettings()
-                R.id.about -> launchAbout()
                 else -> return@setOnMenuItemClickListener false
             }
             return@setOnMenuItemClickListener true
@@ -191,6 +204,7 @@ class MainActivity : SimpleActivity() {
         binding.mainMenu.requireToolbar().menu.apply {
             findItem(R.id.show_recycle_bin).isVisible = config.useRecycleBin
             findItem(R.id.show_archived).isVisible = config.isArchiveAvailable
+            findItem(R.id.about)?.isVisible = false
         }
     }
 
@@ -200,7 +214,7 @@ class MainActivity : SimpleActivity() {
             if (resultCode == RESULT_OK) {
                 askPermissions()
             } else {
-                finish()
+                showInboxAccessExplanation(R.string.relay_sms_role_needed, ::loadMessages)
             }
         }
     }
@@ -217,7 +231,7 @@ class MainActivity : SimpleActivity() {
     private fun loadMessages() {
         if (isQPlus()) {
             val roleManager = getSystemService(RoleManager::class.java)
-            if (roleManager!!.isRoleAvailable(RoleManager.ROLE_SMS)) {
+            if (roleManager?.isRoleAvailable(RoleManager.ROLE_SMS) == true) {
                 if (roleManager.isRoleHeld(RoleManager.ROLE_SMS)) {
                     askPermissions()
                 } else {
@@ -225,8 +239,9 @@ class MainActivity : SimpleActivity() {
                     startActivityForResult(intent, MAKE_DEFAULT_APP_REQUEST)
                 }
             } else {
-                toast(org.fossify.commons.R.string.unknown_error_occurred)
-                finish()
+                showInboxAccessExplanation(R.string.relay_sms_role_needed) {
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                }
             }
         } else {
             if (Telephony.Sms.getDefaultSmsPackage(this) == packageName) {
@@ -239,44 +254,43 @@ class MainActivity : SimpleActivity() {
         }
     }
 
-    // while SEND_SMS and READ_SMS permissions are mandatory, READ_CONTACTS is optional.
-    // If we don't have it, we just won't be able to show the contact name in some cases
     private fun askPermissions() {
-        handlePermission(PERMISSION_READ_SMS) {
-            if (it) {
-                handlePermission(PERMISSION_SEND_SMS) {
-                    if (it) {
-                        handlePermission(PERMISSION_READ_CONTACTS) {
-                            handleNotificationPermission { granted ->
-                                if (!granted) {
-                                    PermissionRequiredDialog(
-                                        activity = this,
-                                        textId = org.fossify.commons.R.string.allow_notifications_incoming_messages,
-                                        positiveActionCallback = { openNotificationSettings() })
-                                }
-                            }
-
-                            initMessenger()
-                            bus = EventBus.getDefault()
-                            try {
-                                bus!!.register(this)
-                            } catch (_: Exception) {
-                            }
-                        }
-                    } else {
-                        finish()
-                    }
+        handlePermission(PERMISSION_READ_SMS) { granted ->
+            if (!granted) {
+                showInboxAccessExplanation(R.string.relay_sms_permission_needed) {
+                    inboxPermissionSettingsOpened = true
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    })
                 }
-            } else {
-                finish()
+                return@handlePermission
+            }
+            if (bus == null) {
+                initMessenger()
+                bus = EventBus.getDefault().also { if (!it.isRegistered(this)) it.register(this) }
+            }
+            handlePermission(PERMISSION_READ_CONTACTS) {
+                handleNotificationPermission { allowed ->
+                    if (!allowed) PermissionRequiredDialog(
+                        activity = this,
+                        textId = org.fossify.commons.R.string.allow_notifications_incoming_messages,
+                        positiveActionCallback = { openNotificationSettings() },
+                    )
+                }
             }
         }
     }
 
+    private fun showInboxAccessExplanation(message: Int, retry: () -> Unit) {
+        binding.noConversationsPlaceholder2.beVisible()
+        binding.noConversationsPlaceholder2.setText(message)
+        binding.noConversationsPlaceholder2.setOnClickListener { retry() }
+    }
+
     private fun initMessenger() {
-        checkWhatsNewDialog()
         storeStateVariables()
         getCachedConversations()
+        binding.noConversationsPlaceholder2.setText(R.string.start_conversation)
         binding.noConversationsPlaceholder2.setOnClickListener {
             launchNewConversation()
         }
@@ -307,7 +321,6 @@ class MainActivity : SimpleActivity() {
                 )
             }
             conversations.forEach {
-                clearExpiredScheduledMessages(it.threadId)
             }
         }
     }
@@ -583,7 +596,9 @@ class MainActivity : SimpleActivity() {
                 snippet = message.body,
                 date = date,
                 threadId = message.threadId,
-                photoUri = message.senderPhotoUri
+                photoUri = message.senderPhotoUri,
+                isMms = message.isMMS,
+                isScheduled = message.isScheduled
             )
             searchResults.add(searchResult)
         }
@@ -600,6 +615,8 @@ class MainActivity : SimpleActivity() {
                         putExtra(THREAD_ID, (it as SearchResult).threadId)
                         putExtra(THREAD_TITLE, it.title)
                         putExtra(SEARCHED_MESSAGE_ID, it.messageId)
+                        putExtra("searched_is_mms", it.isMms)
+                        putExtra("searched_is_scheduled", it.isScheduled)
                         startActivity(this)
                     }
                 }.apply {
@@ -626,60 +643,8 @@ class MainActivity : SimpleActivity() {
         startActivity(Intent(applicationContext, SettingsActivity::class.java))
     }
 
-    private fun launchAbout() {
-        val licenses = LICENSE_EVENT_BUS or LICENSE_SMS_MMS or LICENSE_INDICATOR_FAST_SCROLL
-
-        val faqItems = arrayListOf(
-            FAQItem(
-                title = R.string.faq_2_title,
-                text = R.string.faq_2_text
-            ),
-            FAQItem(
-                title = R.string.faq_3_title,
-                text = R.string.faq_3_text
-            ),
-            FAQItem(
-                title = R.string.faq_4_title,
-                text = R.string.faq_4_text
-            ),
-            FAQItem(
-                title = org.fossify.commons.R.string.faq_9_title_commons,
-                text = org.fossify.commons.R.string.faq_9_text_commons
-            )
-        )
-
-        if (resources.getBoolean(org.fossify.commons.R.bool.is_google_play_build)) {
-            faqItems.add(
-                FAQItem(
-                    title = org.fossify.commons.R.string.faq_2_title_commons,
-                    text = org.fossify.commons.R.string.faq_2_text_commons
-                )
-            )
-            faqItems.add(
-                FAQItem(
-                    title = org.fossify.commons.R.string.faq_6_title_commons,
-                    text = org.fossify.commons.R.string.faq_6_text_commons
-                )
-            )
-        }
-
-        startAboutActivity(
-            appNameId = R.string.app_name,
-            licenseMask = licenses,
-            versionName = BuildConfig.VERSION_NAME,
-            faqItems = faqItems,
-            showFAQBeforeMail = true
-        )
-    }
-
     @Subscribe(threadMode = ThreadMode.MAIN)
     fun refreshConversations(@Suppress("unused") event: Events.RefreshConversations) {
         initMessenger()
-    }
-
-    private fun checkWhatsNewDialog() {
-        arrayListOf<Release>().apply {
-            checkWhatsNew(this, BuildConfig.VERSION_CODE)
-        }
     }
 }

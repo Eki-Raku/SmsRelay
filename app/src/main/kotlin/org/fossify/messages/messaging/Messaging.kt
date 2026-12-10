@@ -3,20 +3,14 @@ package org.fossify.messages.messaging
 import android.content.Context
 import android.telephony.SmsMessage
 import android.util.Patterns
-import android.widget.Toast.LENGTH_LONG
 import com.klinker.android.send_message.Settings
-import org.fossify.commons.extensions.showErrorToast
-import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ensureBackgroundThread
-import org.fossify.messages.R
 import org.fossify.messages.extensions.config
 import org.fossify.messages.extensions.getThreadId
 import org.fossify.messages.extensions.messagingUtils
 import org.fossify.messages.extensions.shortcutHelper
-import org.fossify.messages.messaging.SmsException.Companion.EMPTY_DESTINATION_ADDRESS
-import org.fossify.messages.messaging.SmsException.Companion.ERROR_PERSISTING_MESSAGE
-import org.fossify.messages.messaging.SmsException.Companion.ERROR_SENDING_MESSAGE
 import org.fossify.messages.models.Attachment
+import org.fossify.messages.models.MessageIdentity
 
 @Deprecated("TODO: Move/rewrite messaging config code into the app.")
 fun Context.getSendMessageSettings(): Settings {
@@ -41,10 +35,12 @@ fun Context.sendMessageCompat(
     addresses: List<String>,
     subId: Int?,
     attachments: List<Attachment>,
-    messageId: Long? = null
+    resend: MessageIdentity? = null
 ) {
+    require(addresses.isNotEmpty() && addresses.none { it.isBlank() })
     val settings = getSendMessageSettings()
-    if (subId != null) {
+    if (subId != null && subId >= 0) {
+        requireActiveSmsSubscription(subId)
         settings.subscriptionId = subId
     }
 
@@ -58,48 +54,23 @@ fun Context.sendMessageCompat(
             if (attachments.size > 1) {
                 for (i in 0 until lastIndex) {
                     val attachment = attachments[i]
-                    messagingUtils.sendMmsMessage("", addresses, attachment, settings, messageId)
+                    messagingUtils.sendMmsMessage("", addresses, attachment, settings, null)
                 }
             }
 
             val lastAttachment = attachments[lastIndex]
-            messagingUtils.sendMmsMessage(text, addresses, lastAttachment, settings, messageId)
+            messagingUtils.sendMmsMessage(text, addresses, lastAttachment, settings, resend?.takeIf { it.isMms }?.id)
         } else {
-            messagingUtils.sendMmsMessage(text, addresses, null, settings, messageId)
+            messagingUtils.sendMmsMessage(text, addresses, null, settings, resend?.takeIf { it.isMms }?.id)
         }
     } else {
-        try {
-            messagingUtils.sendSmsMessage(
-                text = text,
-                addresses = addresses.toSet(),
-                subId = settings.subscriptionId,
-                requireDeliveryReport = settings.deliveryReports,
-                messageId = messageId
-            )
-        } catch (e: SmsException) {
-            when (e.errorCode) {
-                EMPTY_DESTINATION_ADDRESS -> toast(
-                    id = R.string.empty_destination_address,
-                    length = LENGTH_LONG
-                )
-
-                ERROR_PERSISTING_MESSAGE -> toast(
-                    id = R.string.unable_to_save_message,
-                    length = LENGTH_LONG
-                )
-
-                ERROR_SENDING_MESSAGE -> toast(
-                    msg = getString(
-                        R.string.sms_preparation_error_details,
-                        getString(R.string.message_not_sent_short),
-                        e.errorCode
-                    ),
-                    length = LENGTH_LONG
-                )
-            }
-        } catch (e: Exception) {
-            showErrorToast(e)
-        }
+        messagingUtils.sendSmsMessage(
+            text = text,
+            addresses = addresses.toSet(),
+            subId = settings.subscriptionId,
+            requireDeliveryReport = settings.deliveryReports,
+            messageId = resend?.takeUnless { it.isMms }?.id?.takeIf { addresses.size == 1 },
+        )
     }
     ensureBackgroundThread {
         val threadId = getThreadId(addresses.toSet())
