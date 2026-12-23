@@ -8,14 +8,15 @@ import android.text.format.DateFormat
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
+import com.raku.smsrelay.ui.RelayDialogController
+import com.raku.smsrelay.ui.RelayTokens
+import com.raku.smsrelay.ui.RelayUi
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.applyColorFilter
-import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getDatePickerDialogTheme
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.getTimeFormat
 import org.fossify.commons.extensions.isDynamicTheme
-import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.extensions.toast
 import org.fossify.messages.R
 import org.fossify.messages.databinding.ScheduleMessageDialogBinding
@@ -32,7 +33,7 @@ class ScheduleMessageDialog(
     private val binding = ScheduleMessageDialogBinding.inflate(activity.layoutInflater)
     private val textColor = activity.getProperTextColor()
 
-    private var previewDialog: AlertDialog? = null
+    private var previewController: RelayDialogController? = null
     private var previewShown = false
     private var isNewMessage = dateTime == null
 
@@ -72,26 +73,25 @@ class ScheduleMessageDialog(
             return
         }
 
-        activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok, null)
-            .setNegativeButton(org.fossify.commons.R.string.cancel, null)
-            .apply {
-                previewShown = true
-                activity.setupDialogStuff(binding.root, this, R.string.schedule_message) { dialog ->
-                    previewDialog = dialog
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        if (validateDateTime()) {
-                            callback(dateTime)
-                            dialog.dismiss()
-                        }
-                    }
-
-                    dialog.setOnDismissListener {
-                        previewShown = false
-                        previewDialog = null
-                    }
+        previewShown = true
+        val ctrl = RelayUi.showCustomDialog(
+            context = activity,
+            palette = RelayTokens.palette(activity),
+            title = activity.getString(R.string.schedule_message),
+            customView = binding.root,
+            positiveLabel = activity.getString(org.fossify.commons.R.string.ok),
+            negativeLabel = activity.getString(org.fossify.commons.R.string.cancel),
+            onPositiveClick = { dialogCtrl ->
+                if (validateDateTime()) {
+                    dialogCtrl.dismiss { callback(dateTime) }
                 }
-            }
+            },
+        )
+        previewController = ctrl
+        ctrl.dialog.setOnDismissListener {
+            previewShown = false
+            previewController = null
+        }
     }
 
     private fun showDatePicker() {

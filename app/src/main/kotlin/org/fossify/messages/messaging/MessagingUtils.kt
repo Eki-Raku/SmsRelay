@@ -12,8 +12,13 @@ import com.klinker.android.send_message.Settings
 import com.klinker.android.send_message.Transaction
 import org.fossify.commons.extensions.toast
 import org.fossify.messages.extensions.getThreadId
+import org.fossify.messages.extensions.getMessageRecipientAddress
 import org.fossify.messages.extensions.isPlainTextMimeType
 import org.fossify.messages.extensions.smsSender
+import org.fossify.messages.extensions.messagesDB
+import org.fossify.messages.helpers.refreshConversations
+import org.fossify.messages.helpers.refreshMessages
+import org.fossify.messages.R
 import org.fossify.messages.messaging.SmsException.Companion.ERROR_PERSISTING_MESSAGE
 import org.fossify.messages.models.Attachment
 import org.fossify.messages.receivers.MmsSentReceiver
@@ -46,9 +51,7 @@ class MessagingUtils(val context: Context) {
                 put(Sms.SUBSCRIPTION_ID, subId)
             }
 
-            if (status != Sms.STATUS_NONE) {
-                put(Sms.STATUS, status)
-            }
+            put(Sms.STATUS, status)
             if (type != Sms.MESSAGE_TYPE_ALL) {
                 put(Sms.TYPE, type)
             }
@@ -79,43 +82,107 @@ class MessagingUtils(val context: Context) {
             ?: throw SmsException(ERROR_PERSISTING_MESSAGE)
     }
 
-    /** Send an SMS message given [text] and [addresses]. A [SmsException] is thrown in case any errors occur. */
+    /** Send one SMS or dispatch a persisted group of independent SMS messages. */
     fun sendSmsMessage(
         text: String,
         addresses: Set<String>,
         subId: Int,
         requireDeliveryReport: Boolean,
-        messageId: Long? = null
+        messageId: Long? = null,
+        scheduledId: Long? = null,
     ) {
         if (addresses.size > 1) {
-            // insert a dummy message for this thread if it is a group message
-            val broadCastThreadId = context.getThreadId(addresses.toSet())
-            val mergedAddresses = addresses.joinToString(ADDRESS_SEPARATOR)
-            insertSmsMessage(
-                subId = subId, dest = mergedAddresses, text = text,
-                timestamp = System.currentTimeMillis(), threadId = broadCastThreadId,
-                status = Sms.Sent.STATUS_COMPLETE, type = Sms.Sent.MESSAGE_TYPE_SENT,
-                messageId = messageId
-            )
+            require(messageId == null) { context.getString(R.string.relay_group_history_unavailable) }
+            startGroupSms(text, addresses, subId, requireDeliveryReport, scheduledId)
+            return
         }
 
-        for (address in addresses) {
-            val threadId = context.getThreadId(address)
-            val messageUri = insertSmsMessage(
-                subId = subId, dest = address, text = text,
-                timestamp = System.currentTimeMillis(), threadId = threadId,
-                messageId = messageId
+        val address = addresses.single()
+        val messageUri = insertSmsMessage(
+            subId = subId, dest = address, text = text, timestamp = System.currentTimeMillis(),
+            threadId = context.getThreadId(address), messageId = messageId,
+        )
+        try {
+            context.smsSender.sendMessage(
+                subId = subId, destination = address, body = text, serviceCenter = null,
+                requireDeliveryReport = requireDeliveryReport, messageUri = messageUri
             )
-            try {
-                context.smsSender.sendMessage(
-                    subId = subId, destination = address, body = text, serviceCenter = null,
-                    requireDeliveryReport = requireDeliveryReport, messageUri = messageUri
-                )
-            } catch (e: Exception) {
-                updateSmsMessageSendingStatus(messageUri, Sms.Outbox.MESSAGE_TYPE_FAILED)
-                throw e // propagate error to caller
-            }
+        } catch (e: Exception) {
+            updateSmsMessageSendingStatus(messageUri, Sms.MESSAGE_TYPE_FAILED)
+            throw e
         }
+    }
+
+    private fun startGroupSms(
+        text: String, addresses: Set<String>, subId: Int, delivery: Boolean, scheduledId: Long?,
+    ) = synchronized(SmsGroupSends.lock) {
+        val dao = context.messagesDB
+        val threadId = context.getThreadId(addresses)
+        check(threadId > 0L) { context.getString(R.string.relay_confirm_recipients) }
+        val groupUri = insertSmsMessage(subId, addresses.sorted().joinToString(ADDRESS_SEPARATOR), text,
+            System.currentTimeMillis(), threadId)
+        val groupId = checkNotNull(groupUri.lastPathSegment?.toLongOrNull())
+        val recipients = addresses.map { SmsGroupRecipient(groupId, it, scheduledId) }
+        try {
+            dao.insertSmsGroupRecipients(recipients)
+        } catch (error: Exception) {
+            runCatching { context.contentResolver.delete(groupUri, null, null) }
+            throw error
+        }
+        dispatchGroupSms(text, subId, delivery, recipients)
+    }
+
+    internal fun groupRecipientsForRetry(messageId: Long): List<SmsGroupRecipient> {
+        val dao = context.messagesDB
+        val recipients = dao.getSmsGroupRecipientByChild(messageId)?.let(::listOf) ?: dao.getSmsGroupRecipients(messageId)
+        val expectedAddress = recipients.map { it.address }.sorted().joinToString(ADDRESS_SEPARATOR)
+        return recipients.takeIf {
+            it.isNotEmpty() && context.getMessageRecipientAddress(messageId) == expectedAddress
+        }.orEmpty()
+    }
+
+    internal fun retryGroupSms(
+        text: String, messageId: Long, subId: Int, requireDeliveryReport: Boolean,
+    ): Boolean = synchronized(SmsGroupSends.lock) {
+        val recipients = groupRecipientsForRetry(messageId)
+        if (recipients.isEmpty()) return false
+        dispatchGroupSms(text, subId, requireDeliveryReport, recipients)
+        true
+    }
+
+    private fun dispatchGroupSms(
+        text: String, subId: Int, requireDeliveryReport: Boolean, recipients: List<SmsGroupRecipient>,
+    ) {
+        val dao = context.messagesDB
+        try {
+            dispatchSmsGroupRecipients(recipients, { dao.putSmsGroupRecipient(it.copy(needsProjection = true)) }) { recipient, persist ->
+                context.requireActiveSmsSubscription(subId)
+                val threadId = context.getThreadId(recipient.address)
+                check(threadId > 0L)
+                val uri = insertSmsMessage(
+                    subId, recipient.address, text, System.currentTimeMillis(), threadId,
+                    messageId = recipient.childId?.takeIf { context.getMessageRecipientAddress(it) == recipient.address },
+                )
+                val childId = checkNotNull(uri.lastPathSegment?.toLongOrNull())
+                val prepared = recipient.copy(childId = childId, token = null, parts = "", delivery = "")
+                persist(prepared)
+                context.smsSender.sendMessage(
+                    subId, recipient.address, text, null, requireDeliveryReport, uri, allDeliveryParts = true,
+                    beforeSubmit = { token, count ->
+                        persist(prepared.copy(
+                            token = token, parts = "?".repeat(count),
+                            delivery = if (requireDeliveryReport) "?".repeat(count) else "",
+                        ))
+                    },
+                )
+            }
+        } catch (_: Exception) {
+            // The batch already exists. Its persisted recipient state is the retry entry point.
+            android.util.Log.w("SmsRelay", "Could not persist group SMS progress")
+        }
+        runCatching { SmsGroupSends.project(context, recipients.first().groupId) }
+        refreshMessages()
+        refreshConversations()
     }
 
     fun updateSmsMessageSendingStatus(messageUri: Uri, type: Int) {

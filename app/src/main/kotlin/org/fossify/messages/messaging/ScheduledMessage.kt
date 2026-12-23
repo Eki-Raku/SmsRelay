@@ -5,14 +5,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony.Sms
+import androidx.core.app.AlarmManagerCompat
+import androidx.core.net.toUri
+import org.fossify.messages.R
 import org.fossify.messages.extensions.conversationsDB
 import org.fossify.messages.extensions.getAddresses
 import org.fossify.messages.extensions.messagesDB
+import org.fossify.messages.extensions.resolveThreadRecipients
+import org.fossify.messages.extensions.sameThreadRecipients
+import org.fossify.messages.helpers.mmsAddressMatcher
 import org.fossify.messages.helpers.refreshConversations
 import org.fossify.messages.helpers.refreshMessages
-import androidx.core.app.AlarmManagerCompat
 import org.fossify.messages.helpers.SCHEDULED_MESSAGE_ID
-import org.fossify.messages.helpers.THREAD_ID
 import org.fossify.messages.models.Message
 import org.fossify.messages.receivers.ScheduledMessageReceiver
 
@@ -20,14 +24,18 @@ import org.fossify.messages.receivers.ScheduledMessageReceiver
  * All things related to scheduled messages are here.
  */
 
+internal const val SCHEDULED_AT = "scheduled_at"
+
+private fun scheduleAlarmUri(messageId: Long) = "smsrelay:scheduled/${messageId}".toUri()
+
 fun Context.getScheduleSendPendingIntent(message: Message): PendingIntent {
     val intent = Intent(this, ScheduledMessageReceiver::class.java)
-    intent.putExtra(THREAD_ID, message.threadId)
+    intent.data = scheduleAlarmUri(message.id)
     intent.putExtra(SCHEDULED_MESSAGE_ID, message.id)
-    intent.putExtra("scheduled_at", message.millis())
+    intent.putExtra(SCHEDULED_AT, message.millis())
 
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    return PendingIntent.getBroadcast(this, message.id.toInt(), intent, flags)
+    return PendingIntent.getBroadcast(this, 0, intent, flags)
 }
 
 fun Context.scheduleMessage(message: Message) {
@@ -40,8 +48,11 @@ fun Context.scheduleMessage(message: Message) {
 
 fun Context.cancelScheduleSendPendingIntent(messageId: Long) {
     val intent = Intent(this, ScheduledMessageReceiver::class.java)
-    val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    PendingIntent.getBroadcast(this, messageId.toInt(), intent, flags).cancel()
+    val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+    // Installed versions used the truncated ID as the request code and carried no URI.
+    PendingIntent.getBroadcast(this, messageId.toInt(), intent, flags)?.cancel()
+    intent.data = scheduleAlarmUri(messageId)
+    PendingIntent.getBroadcast(this, 0, intent, flags)?.cancel()
 }
 
 
@@ -55,14 +66,15 @@ internal fun shouldRecoverOrphanedOutbox(
 
 internal fun claimScheduledSend(
     messageId: Long,
-    expectedMillis: Long,
+    expectedMillis: Long?,
     manual: Boolean,
     token: Any,
     lookup: () -> Message?,
     markOutbox: (Message) -> Int,
 ): Message? = synchronized(scheduleMutationLock) {
     val plan = lookup() ?: return null
-    if (plan.id != messageId || plan.millis() != expectedMillis) return null
+    if (plan.id != messageId || expectedMillis != null && plan.millis() != expectedMillis) return null
+    if (!manual && plan.millis() > System.currentTimeMillis()) return null
     if (plan.type != Sms.MESSAGE_TYPE_QUEUED && !(manual && plan.type == Sms.MESSAGE_TYPE_FAILED)) return null
     if (inFlightScheduledTokens.putIfAbsent(plan.id, token) != null) return null
     val claimed = try {
@@ -78,35 +90,54 @@ internal fun claimScheduledSend(
     plan
 }
 
-fun Context.submitScheduledMessage(message: Message, manual: Boolean): Boolean {
+fun Context.submitScheduledMessage(message: Message, manual: Boolean, confirmedSim: Int? = null): Boolean =
+    submitScheduledMessage(message.id, message.millis(), manual, confirmedSim)
+
+internal fun Context.submitScheduledMessage(
+    messageId: Long, expectedMillis: Long?, manual: Boolean, confirmedSim: Int? = null,
+): Boolean {
     val token = Any()
     val current = claimScheduledSend(
-        messageId = message.id,
-        expectedMillis = message.millis(),
+        messageId = messageId,
+        expectedMillis = expectedMillis,
         manual = manual,
         token = token,
-        lookup = { messagesDB.getScheduledMessageWithId(message.threadId, message.id) },
+        lookup = { messagesDB.getScheduledMessagesById(messageId).singleOrNull() },
         markOutbox = { plan ->
-            messagesDB.changeScheduledType(plan.id, plan.threadId, plan.type, Sms.MESSAGE_TYPE_OUTBOX)
+            messagesDB.changeScheduledTypeByIdentity(plan.id, plan.isMMS, plan.date, plan.type, Sms.MESSAGE_TYPE_OUTBOX)
         },
     ) ?: return false
     try {
         try {
+            val addresses = current.participants.getAddresses()
+            val subscriptionId = confirmedSim ?: current.subscriptionId
+            if (current.threadId > 0L && conversationsDB.getConversationWithThreadId(current.threadId)?.isScheduled != true &&
+                messagesDB.getSmsGroupForSchedule(current.id) == null
+            ) {
+                val currentRecipients = resolveThreadRecipients(current.threadId)
+                check(currentRecipients != null && (currentRecipients.isEmpty() ||
+                    sameThreadRecipients(currentRecipients, addresses, mmsAddressMatcher(subscriptionId)))) {
+                    getString(R.string.relay_confirm_recipients)
+                }
+            }
             sendMessageCompat(
-                current.body, current.participants.getAddresses(), current.subscriptionId,
-                current.attachment?.attachments.orEmpty(),
+                current.body, addresses, subscriptionId,
+                current.attachment?.attachments.orEmpty(), scheduledId = current.id, scheduledAsMms = current.isMMS,
             )
         } catch (error: Exception) {
-            messagesDB.changeScheduledType(current.id, current.threadId, Sms.MESSAGE_TYPE_OUTBOX, Sms.MESSAGE_TYPE_FAILED)
+            messagesDB.changeScheduledTypeByIdentity(current.id, current.isMMS, current.date, Sms.MESSAGE_TYPE_OUTBOX, Sms.MESSAGE_TYPE_FAILED)
             refreshMessages()
             refreshConversations()
             throw error
         }
-        messagesDB.deleteScheduled(current.id)
-        cancelScheduleSendPendingIntent(current.id)
-        if (conversationsDB.getConversationWithThreadId(current.threadId)?.isScheduled == true &&
-            messagesDB.getScheduledThreadMessages(current.threadId).isEmpty()) {
-            conversationsDB.deleteThreadId(current.threadId)
+        synchronized(scheduleMutationLock) {
+            val currentThread = messagesDB.getScheduledMessagesById(current.id).singleOrNull()?.threadId
+            messagesDB.deleteScheduled(current.id)
+            cancelScheduleSendPendingIntent(current.id)
+            if (currentThread != null && conversationsDB.getConversationWithThreadId(currentThread)?.isScheduled == true &&
+                messagesDB.getScheduledThreadMessages(currentThread).isEmpty()) {
+                conversationsDB.deleteThreadId(currentThread)
+            }
         }
         refreshMessages()
         refreshConversations()

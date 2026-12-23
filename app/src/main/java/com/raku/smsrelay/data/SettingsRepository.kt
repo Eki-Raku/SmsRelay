@@ -17,13 +17,8 @@ data class SmtpSettings(
     val senderEmail: String,
     val recipientEmail: String,
     val hasAuthorizationCode: Boolean,
-    val autoStartEnabled: Boolean,
-    val backgroundResidentEnabled: Boolean,
     val version: Long = 1,
 )
-
-internal fun SmtpSettings.shouldStartResident(fromBoot: Boolean): Boolean =
-    backgroundResidentEnabled && (!fromBoot || autoStartEnabled)
 
 val SmtpSettings.canEnableForwarding: Boolean
     get() = SmtpConfig.normalizeQqEmail(senderEmail) != null &&
@@ -80,7 +75,8 @@ class SettingsRepository(context: Context) {
             val sender = SmtpConfig.normalizeQqEmail(senderEmail).orEmpty()
             val recipient = SmtpConfig.normalizeRecipientEmail(recipientEmail).orEmpty()
             val payload = SmtpSettingsPolicy.authorizationCodeUpdate(newAuthorizationCode.orEmpty())
-                ?.let(credentialStore::encrypt) ?: encryptedPayload()
+                ?.let(credentialStore::encrypt)
+                ?: if (SmtpSettingsPolicy.canReuseCode(mutableSettings.value, sender)) encryptedPayload() else null
             check(!enabled || (sender.isNotBlank() && recipient.isNotBlank() && payload != null))
             updateConfiguration(enabled, sender, recipient, payload)
         }
@@ -127,17 +123,6 @@ class SettingsRepository(context: Context) {
         settings.enabled && settings.version == version
     }
 
-    suspend fun setAutoStart(enabled: Boolean) = setBackgroundOption(KEY_AUTO_START, enabled)
-
-    suspend fun setBackgroundResident(enabled: Boolean) = setBackgroundOption(KEY_BACKGROUND_RESIDENT, enabled)
-
-    private suspend fun setBackgroundOption(key: String, enabled: Boolean) = withContext(Dispatchers.IO) {
-        synchronized(lock) {
-            check(preferences.edit().putBoolean(key, enabled).commit())
-            mutableSettings.value = loadSettings()
-        }
-    }
-
     private fun loadSettings(): SmtpSettings {
         val legacyEmail = preferences.getString(KEY_LEGACY_EMAIL, "").orEmpty()
         return SmtpSettings(
@@ -145,8 +130,6 @@ class SettingsRepository(context: Context) {
             senderEmail = preferences.getString(KEY_SENDER_EMAIL, null) ?: legacyEmail,
             recipientEmail = preferences.getString(KEY_RECIPIENT_EMAIL, null) ?: legacyEmail,
             hasAuthorizationCode = encryptedPayload() != null,
-            autoStartEnabled = preferences.getBoolean(KEY_AUTO_START, true),
-            backgroundResidentEnabled = preferences.getBoolean(KEY_BACKGROUND_RESIDENT, true),
             version = preferences.getLong(KEY_VERSION, 1),
         )
     }
@@ -160,7 +143,5 @@ class SettingsRepository(context: Context) {
         const val KEY_LEGACY_EMAIL = "smtp-email"
         const val KEY_SENDER_EMAIL = "smtp-sender-email"
         const val KEY_RECIPIENT_EMAIL = "smtp-recipient-email"
-        const val KEY_AUTO_START = "auto-start-enabled"
-        const val KEY_BACKGROUND_RESIDENT = "background-resident-enabled"
     }
 }

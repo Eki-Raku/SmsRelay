@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Telephony.Sms
 import org.fossify.messages.messaging.SmsSendReceipts
+import org.fossify.messages.messaging.SmsGroupSends
+import org.fossify.messages.messaging.withDeliveryPart
 import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.extensions.messagingUtils
 import org.fossify.messages.helpers.refreshMessages
@@ -13,14 +15,12 @@ import org.fossify.messages.helpers.refreshMessages
 /** Handles updating databases and states when a sent SMS message is delivered. */
 class SmsStatusDeliveredReceiver : SendStatusReceiver() {
 
-    private var status: Int = Sms.Sent.STATUS_NONE
-
     override fun updateAndroidDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
         val messageUri = intent.data ?: return
         val messageId = messageUri.lastPathSegment?.toLongOrNull() ?: return
-        if (!SmsSendReceipts.isCurrent(context, messageId, intent.getStringExtra(EXTRA_SEND_TOKEN))) return
         val smsMessage = context.messagingUtils.getSmsMessageFromDeliveryReport(intent) ?: return
 
+        var status: Int
         try {
             val format = intent.getStringExtra("format")
             status = smsMessage.status
@@ -57,10 +57,25 @@ class SmsStatusDeliveredReceiver : SendStatusReceiver() {
             return
         }
 
-        updateSmsStatusAndDateSent(context, messageUri, System.currentTimeMillis())
+        val token = intent.getStringExtra(EXTRA_SEND_TOKEN)
+        synchronized(SmsGroupSends.lock) {
+            val dao = context.messagesDB
+            val recipient = dao.getSmsGroupRecipientByChild(messageId)
+            if (recipient != null) {
+                val updated = recipient.withDeliveryPart(token, intent.getIntExtra(EXTRA_SEND_PART, -1), status)
+                if (updated != recipient) {
+                    dao.putSmsGroupRecipient(updated)
+                    SmsGroupSends.project(context, recipient.groupId)
+                }
+                return
+            }
+            if (!SmsSendReceipts.isCurrent(context, messageId, token)) return
+            updateSmsStatusAndDateSent(context, messageUri, status, System.currentTimeMillis())
+            if (status != Sms.STATUS_NONE) dao.updateStatus(messageId, status)
+        }
     }
 
-    private fun updateSmsStatusAndDateSent(context: Context, messageUri: Uri?, timeSentInMillis: Long = -1L) {
+    private fun updateSmsStatusAndDateSent(context: Context, messageUri: Uri, status: Int, timeSentInMillis: Long) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             if (status != Sms.Sent.STATUS_NONE) {
@@ -69,14 +84,10 @@ class SmsStatusDeliveredReceiver : SendStatusReceiver() {
             put(Sms.Sent.DATE_SENT, timeSentInMillis)
         }
 
-        resolver.update(messageUri ?: return, values, null, null)
+        resolver.update(messageUri, values, null, null)
     }
 
     override fun updateAppDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
-        val messageId = intent.data?.lastPathSegment?.toLongOrNull() ?: return
-        if (status != Sms.Sent.STATUS_NONE) {
-            context.messagesDB.updateStatus(messageId, status)
-        }
         refreshMessages()
     }
 }

@@ -19,7 +19,10 @@ class MailEnvelopeTest {
 
         val envelope = MailEnvelopeFactory.from(message)
 
-        assertEquals("[短信信使] 新短信", envelope.subject)
+        assertTrue(Regex("""\[短信信使] 新短信 · \d{2}-\d{2} \d{2}:\d{2}:\d{2}""").matches(envelope.subject))
+        assertEquals(envelope.subject, MailEnvelopeFactory.from(message).subject)
+        val next = message.copy(receivedAtEpochMs = message.receivedAtEpochMs + 1_000)
+        assertFalse(MailEnvelopeFactory.from(next).subject == envelope.subject)
         assertFalse(envelope.subject.contains("483921"))
         assertFalse(envelope.subject.contains("Injected"))
         assertEquals("message-123@smsrelay.local", envelope.messageId)

@@ -5,6 +5,7 @@ import com.raku.smsrelay.data.ForwardMessageDao
 import com.raku.smsrelay.data.ForwardMessageEntity
 import com.raku.smsrelay.data.ForwardStatus
 import com.raku.smsrelay.data.SettingsRepository
+import com.raku.smsrelay.data.SmtpSettings
 import com.raku.smsrelay.sms.SensitiveSms
 import com.raku.smsrelay.worker.ForwardScheduler
 import java.util.UUID
@@ -26,14 +27,17 @@ object ForwardIngressPolicy {
     }
 }
 
-class ForwardIngress(
-    private val settingsRepository: SettingsRepository,
+class ForwardIngress internal constructor(
+    private val settings: () -> SmtpSettings,
     private val dao: ForwardMessageDao,
-    private val scheduler: ForwardScheduler,
+    private val enqueue: suspend (String) -> Unit,
 ) {
+    constructor(settingsRepository: SettingsRepository, dao: ForwardMessageDao, scheduler: ForwardScheduler) :
+        this({ settingsRepository.settings.value }, dao, { scheduler.enqueue(it) })
+
     suspend fun accept(parsed: ParsedSms): IngressDecision {
-        val settings = settingsRepository.settings.value
-        if (!settings.enabled) return IngressDecision.DISABLED
+        val current = settings()
+        if (!current.enabled) return IngressDecision.DISABLED
 
         val filtered = SensitiveSms.isSensitive(parsed.body)
         val message = ForwardMessageEntity(
@@ -46,19 +50,19 @@ class ForwardIngress(
             simLabel = parsed.simLabel.takeUnless { filtered },
             status = if (filtered) ForwardStatus.FILTERED else ForwardStatus.PENDING,
             lastError = "SENSITIVE".takeIf { filtered },
-            configVersion = settings.version,
+            configVersion = current.version,
         )
         dao.clearLocalInsertFailure("provider-${message.dedupeKey}")
         val inserted = dao.insert(message) != -1L
-        val latest = settingsRepository.settings.value
-        if (latest.version != settings.version) {
+        val latest = settings()
+        if (latest.version != current.version) {
             dao.invalidateOlder(latest.version)
             return IngressDecision.DISABLED
         }
         val decision = ForwardIngressPolicy.decide(enabled = true, inserted = inserted, filtered = filtered)
         if (decision == IngressDecision.SCHEDULE) {
             try {
-                scheduler.enqueue(message.id)
+                enqueue(message.id)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

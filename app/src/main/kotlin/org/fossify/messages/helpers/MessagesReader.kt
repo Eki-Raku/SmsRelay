@@ -2,290 +2,221 @@ package org.fossify.messages.helpers
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony.Mms
+import android.provider.Telephony.MmsSms
 import android.provider.Telephony.Sms
-import android.util.Base64
+import android.provider.Telephony.Threads
+import androidx.core.net.toUri
+import androidx.sqlite.db.SimpleSQLiteQuery
 import org.fossify.commons.extensions.getIntValue
 import org.fossify.commons.extensions.getLongValue
-import org.fossify.commons.extensions.getStringValue
 import org.fossify.commons.extensions.getStringValueOrNull
-import org.fossify.commons.extensions.queryCursor
-import org.fossify.commons.helpers.isQPlus
-import org.fossify.commons.helpers.isRPlus
-import org.fossify.messages.extensions.getConversationIds
-import org.fossify.messages.models.MessagesBackup
-import org.fossify.messages.models.MmsAddress
+import org.fossify.messages.extensions.getMessagesDB
 import org.fossify.messages.models.MmsBackup
 import org.fossify.messages.models.MmsPart
 import org.fossify.messages.models.SmsBackup
 import java.io.IOException
-import java.io.InputStream
+import java.io.OutputStream
 
-class MessagesReader(private val context: Context) {
+internal class MessagesReader(private val context: Context) {
 
-    fun getMessagesToExport(
-        getSms: Boolean, getMms: Boolean, callback: (messages: List<MessagesBackup>) -> Unit
-    ) {
-        val conversationIds = context.getConversationIds()
-        var smsMessages = listOf<SmsBackup>()
-        var mmsMessages = listOf<MmsBackup>()
-
-        if (getSms) {
-            smsMessages = getSmsMessages(conversationIds)
-        }
-        if (getMms) {
-            mmsMessages = getMmsMessages(conversationIds)
-        }
-        callback(smsMessages + mmsMessages)
-    }
-
-    private fun getSmsMessages(threadIds: List<Long>): List<SmsBackup> {
-        val projection = arrayOf(
-            Sms.SUBSCRIPTION_ID,
-            Sms.ADDRESS,
-            Sms.BODY,
-            Sms.DATE,
-            Sms.DATE_SENT,
-            Sms.LOCKED,
-            Sms.PROTOCOL,
-            Sms.READ,
-            Sms.STATUS,
-            Sms.TYPE,
-            Sms.SERVICE_CENTER
-        )
-
-        val selection = "${Sms.THREAD_ID} = ?"
-        val smsList = mutableListOf<SmsBackup>()
-
-        threadIds.map { it.toString() }.forEach { threadId ->
-            context.queryCursor(
-                uri = Sms.CONTENT_URI,
-                projection = projection,
-                selection = selection,
-                selectionArgs = arrayOf(threadId)
-            ) { cursor ->
-                val subscriptionId = cursor.getLongValue(Sms.SUBSCRIPTION_ID)
-                val address = cursor.getStringValue(Sms.ADDRESS)
-                val body = cursor.getStringValueOrNull(Sms.BODY)
-                val date = cursor.getLongValue(Sms.DATE)
-                val dateSent = cursor.getLongValue(Sms.DATE_SENT)
-                val locked = cursor.getIntValue(Sms.LOCKED)
-                val protocol = cursor.getStringValueOrNull(Sms.PROTOCOL)
-                val read = cursor.getIntValue(Sms.READ)
-                val status = cursor.getIntValue(Sms.STATUS)
-                val type = cursor.getIntValue(Sms.TYPE)
-                val serviceCenter = cursor.getStringValueOrNull(Sms.SERVICE_CENTER)
-                smsList.add(
-                    SmsBackup(
-                        subscriptionId = subscriptionId,
-                        address = address,
-                        body = body,
-                        date = date,
-                        dateSent = dateSent,
-                        locked = locked,
-                        protocol = protocol,
-                        read = read,
-                        status = status,
-                        type = type,
-                        serviceCenter = serviceCenter
-                    )
-                )
+    fun export(output: OutputStream, includeSms: Boolean, includeMms: Boolean): BackupExportResult {
+        val json = MessagesBackupJson(output)
+        var omitted = 0L
+        if (includeSms) {
+            omitted += visitMessages(Sms.CONTENT_URI, SMS_COLUMNS, isMms = false) { cursor ->
+                json.writeSms(readSms(cursor))
             }
         }
-        return smsList
-    }
-
-    private fun getMmsMessages(
-        threadIds: List<Long>,
-        includeTextOnlyAttachment: Boolean = false
-    ): List<MmsBackup> {
-        val projection = arrayOf(
-            Mms._ID,
-            Mms.CREATOR,
-            Mms.CONTENT_TYPE,
-            Mms.DELIVERY_REPORT,
-            Mms.DATE,
-            Mms.DATE_SENT,
-            Mms.LOCKED,
-            Mms.MESSAGE_TYPE,
-            Mms.MESSAGE_BOX,
-            Mms.READ,
-            Mms.READ_REPORT,
-            Mms.SEEN,
-            Mms.TEXT_ONLY,
-            Mms.STATUS,
-            Mms.SUBJECT,
-            Mms.SUBJECT_CHARSET,
-            Mms.SUBSCRIPTION_ID,
-            Mms.TRANSACTION_ID
-        )
-        val selection = if (includeTextOnlyAttachment) {
-            "${Mms.THREAD_ID} = ? AND ${Mms.TEXT_ONLY} = ?"
-        } else {
-            "${Mms.THREAD_ID} = ?"
-        }
-        val mmsList = mutableListOf<MmsBackup>()
-
-        threadIds.map { it.toString() }.forEach { threadId ->
-            val selectionArgs = if (includeTextOnlyAttachment) {
-                arrayOf(threadId, "1")
-            } else {
-                arrayOf(threadId)
-            }
-            context.queryCursor(Mms.CONTENT_URI, projection, selection, selectionArgs) { cursor ->
-                val mmsId = cursor.getLongValue(Mms._ID)
-                val creator = cursor.getStringValueOrNull(Mms.CREATOR)
-                val contentType = cursor.getStringValueOrNull(Mms.CONTENT_TYPE)
-                val deliveryReport = cursor.getIntValue(Mms.DELIVERY_REPORT)
-                val date = cursor.getLongValue(Mms.DATE)
-                val dateSent = cursor.getLongValue(Mms.DATE_SENT)
-                val locked = cursor.getIntValue(Mms.LOCKED)
-                val messageType = cursor.getIntValue(Mms.MESSAGE_TYPE)
-                val messageBox = cursor.getIntValue(Mms.MESSAGE_BOX)
-                val read = cursor.getIntValue(Mms.READ)
-                val readReport = cursor.getIntValue(Mms.READ_REPORT)
-                val seen = cursor.getIntValue(Mms.SEEN)
-                val textOnly = cursor.getIntValue(Mms.TEXT_ONLY)
-                val status = cursor.getStringValueOrNull(Mms.STATUS)
-                val subject = cursor.getStringValueOrNull(Mms.SUBJECT)
-                val subjectCharSet = cursor.getStringValueOrNull(Mms.SUBJECT_CHARSET)
-                val subscriptionId = cursor.getLongValue(Mms.SUBSCRIPTION_ID)
-                val transactionId = cursor.getStringValueOrNull(Mms.TRANSACTION_ID)
-
-                val parts = getParts(mmsId)
-                val addresses = getMmsAddresses(mmsId)
-                mmsList.add(
-                    MmsBackup(
-                        creator = creator,
-                        contentType = contentType,
-                        deliveryReport = deliveryReport,
-                        date = date,
-                        dateSent = dateSent,
-                        locked = locked,
-                        messageType = messageType,
-                        messageBox = messageBox,
-                        read = read,
-                        readReport = readReport,
-                        seen = seen,
-                        textOnly = textOnly,
-                        status = status,
-                        subject = subject,
-                        subjectCharSet = subjectCharSet,
-                        subscriptionId = subscriptionId,
-                        transactionId = transactionId,
-                        addresses = addresses,
-                        parts = parts
-                    )
-                )
-            }
-        }
-        return mmsList
-    }
-
-    @SuppressLint("NewApi")
-    private fun getParts(mmsId: Long): List<MmsPart> {
-        val parts = mutableListOf<MmsPart>()
-        val uri = if (isQPlus()) Mms.Part.CONTENT_URI else Uri.parse("content://mms/part")
-        val projection = arrayOf(
-            Mms.Part._ID,
-            Mms.Part.CONTENT_DISPOSITION,
-            Mms.Part.CHARSET,
-            Mms.Part.CONTENT_ID,
-            Mms.Part.CONTENT_LOCATION,
-            Mms.Part.CONTENT_TYPE,
-            Mms.Part.CT_START,
-            Mms.Part.CT_TYPE,
-            Mms.Part.FILENAME,
-            Mms.Part.NAME,
-            Mms.Part.SEQ,
-            Mms.Part.TEXT
-        )
-
-        val selection = "${Mms.Part.MSG_ID} = ?"
-        val selectionArgs = arrayOf(mmsId.toString())
-        context.queryCursor(uri, projection, selection, selectionArgs) { cursor ->
-            val partId = cursor.getLongValue(Mms.Part._ID)
-            val contentDisposition = cursor.getStringValueOrNull(Mms.Part.CONTENT_DISPOSITION)
-            val charset = cursor.getStringValueOrNull(Mms.Part.CHARSET)
-            val contentId = cursor.getStringValueOrNull(Mms.Part.CONTENT_ID)
-            val contentLocation = cursor.getStringValueOrNull(Mms.Part.CONTENT_LOCATION)
-            val contentType = cursor.getStringValue(Mms.Part.CONTENT_TYPE)
-            val ctStart = cursor.getStringValueOrNull(Mms.Part.CT_START)
-            val ctType = cursor.getStringValueOrNull(Mms.Part.CT_TYPE)
-            val filename = cursor.getStringValueOrNull(Mms.Part.FILENAME)
-            val name = cursor.getStringValueOrNull(Mms.Part.NAME)
-            val sequenceOrder = cursor.getIntValue(Mms.Part.SEQ)
-            val text = cursor.getStringValueOrNull(Mms.Part.TEXT)
-            val data = when {
-                contentType.startsWith("text/") -> {
-                    usePart(partId) { stream ->
-                        stream.readBytes().toString(Charsets.UTF_8)
-                    }
-                }
-
-                else -> {
-                    usePart(partId) { stream ->
-                        Base64.encodeToString(stream.readBytes(), Base64.DEFAULT)
+        if (includeMms) {
+            omitted += visitMessages(Mms.CONTENT_URI, MMS_COLUMNS, isMms = true) { cursor ->
+                val messageId = cursor.getLongValue(Mms._ID)
+                json.writeMms(readMms(cursor, messageId)) { writePart ->
+                    context.readBackupMmsParts(messageId).use { parts ->
+                        while (parts.moveToNext()) {
+                            val part = parts.readBackupPart()
+                            val partId = parts.getLongValue(Mms.Part._ID)
+                            writePart(part, if (part.storesInlineText() && part.text != null) null else {
+                                { context.openBackupPart(partId) }
+                            })
+                        }
                     }
                 }
             }
-            parts.add(
-                MmsPart(
-                    contentDisposition = contentDisposition,
-                    charset = charset,
-                    contentId = contentId,
-                    contentLocation = contentLocation,
-                    contentType = contentType,
-                    ctStart = ctStart,
-                    ctType = ctType,
-                    filename = filename,
-                    name = name,
-                    sequenceOrder = sequenceOrder,
-                    text = text,
-                    data = data
-                )
-            )
         }
-        return parts
+        json.finish()
+        return BackupExportResult(json.count, omitted)
     }
 
-    @SuppressLint("NewApi")
-    private fun usePart(partId: Long, block: (InputStream) -> String): String {
-        val partUri = if (isQPlus()) {
-            Mms.Part.CONTENT_URI.buildUpon().appendPath(partId.toString()).build()
-        } else {
-            Uri.parse("content://mms/part/$partId")
-        }
-
-        try {
-            val stream = context.contentResolver.openInputStream(partUri) ?: return ""
-            stream.use {
-                return block(stream)
+    private fun visitMessages(
+        uri: Uri,
+        columns: Array<String>,
+        isMms: Boolean,
+        write: (Cursor) -> Unit,
+    ): Long = context.getMessagesDB().query(SimpleSQLiteQuery(CACHED_BACKUP_MESSAGES, arrayOf(if (isMms) 1 else 0)))
+        .use { cached ->
+            val missing = CachedBackupMessages { if (cached.moveToNext()) cached.getLong(0) else null }
+            context.queryBackupRows(uri, columns, order = "_id ASC").use { rows ->
+                val idColumn = rows.getColumnIndexOrThrow("_id")
+                while (rows.moveToNext()) {
+                    missing.seeProviderMessage(rows.getLong(idColumn))
+                    write(rows)
+                }
             }
-        } catch (e: IOException) {
-            return ""
+            missing.finish()
         }
+
+    private fun readSms(cursor: Cursor) = SmsBackup(
+        subscriptionId = cursor.backupSubscription(Sms.SUBSCRIPTION_ID),
+        address = cursor.getStringValueOrNull(Sms.ADDRESS).orEmpty(),
+        body = cursor.getStringValueOrNull(Sms.BODY),
+        date = cursor.getLongValue(Sms.DATE),
+        dateSent = cursor.getLongValue(Sms.DATE_SENT),
+        locked = cursor.getIntValue(Sms.LOCKED),
+        protocol = cursor.getStringValueOrNull(Sms.PROTOCOL),
+        read = cursor.getIntValue(Sms.READ),
+        status = cursor.getIntValue(Sms.STATUS),
+        type = cursor.getIntValue(Sms.TYPE),
+        serviceCenter = cursor.getStringValueOrNull(Sms.SERVICE_CENTER),
+    )
+
+    private fun readMms(cursor: Cursor, messageId: Long): MmsBackup {
+        val addresses = context.readBackupMmsAddresses(messageId)
+        val box = cursor.getIntValue(Mms.MESSAGE_BOX)
+        val subscription = cursor.backupSubscription(Mms.SUBSCRIPTION_ID)
+        val lineId = subscription.validBackupSubscription()?.toInt()
+        val resolved = context.resolveMmsPeers(box, addresses, lineId ?: -1)
+        val sameAddress = context.mmsAddressMatcher(lineId)
+        val indexed = if (resolved == null || box == Mms.MESSAGE_BOX_INBOX && resolved.size == 1) {
+            context.readIndexedMmsPeers(cursor.getLongValue(Mms.THREAD_ID))?.let {
+                indexedMmsPeers(box, addresses, it, sameAddress)
+            }
+        } else {
+            null
+        }
+        val peers = indexed?.takeIf { group ->
+            resolved == null || resolved.all { peer -> group.any { sameAddress(it, peer) } }
+        } ?: resolved
+        return MmsBackup(
+            creator = cursor.getStringValueOrNull(Mms.CREATOR),
+            contentType = cursor.getStringValueOrNull(Mms.CONTENT_TYPE),
+            deliveryReport = cursor.getIntValue(Mms.DELIVERY_REPORT),
+            date = cursor.getLongValue(Mms.DATE),
+            dateSent = cursor.getLongValue(Mms.DATE_SENT),
+            locked = cursor.getIntValue(Mms.LOCKED),
+            messageType = cursor.getIntValue(Mms.MESSAGE_TYPE),
+            messageBox = box,
+            read = cursor.getIntValue(Mms.READ),
+            readReport = cursor.getIntValue(Mms.READ_REPORT),
+            seen = cursor.getIntValue(Mms.SEEN),
+            textOnly = cursor.getIntValue(Mms.TEXT_ONLY),
+            status = cursor.getStringValueOrNull(Mms.STATUS),
+            subject = cursor.getStringValueOrNull(Mms.SUBJECT),
+            subjectCharSet = cursor.getStringValueOrNull(Mms.SUBJECT_CHARSET),
+            subscriptionId = subscription,
+            transactionId = cursor.getStringValueOrNull(Mms.TRANSACTION_ID),
+            addresses = addresses,
+            parts = emptyList(),
+            peers = peers,
+        )
     }
 
-    @SuppressLint("NewApi")
-    private fun getMmsAddresses(messageId: Long): List<MmsAddress> {
-        val addresses = mutableListOf<MmsAddress>()
-        val uri = if (isRPlus()) {
-            Mms.Addr.getAddrUriForMessage(messageId.toString())
-        } else {
-            Uri.parse("content://mms/$messageId/addr")
+    // Recipient IDs must all resolve before the original index can be used for recovery.
+    private fun Context.readIndexedMmsPeers(threadId: Long): List<String>? = runCatching {
+        val recipientIds = queryBackupRows(
+            "${Threads.CONTENT_URI}?simple=true".toUri(),
+            arrayOf(Threads.RECIPIENT_IDS),
+            "${Threads._ID} = ?",
+            arrayOf(threadId.toString()),
+        ).use { threads ->
+            if (!threads.moveToFirst()) return null
+            threads.getString(0)?.trim()?.split(Regex("\\s+")) ?: return null
         }
+        val canonicalUri = Uri.withAppendedPath(MmsSms.CONTENT_URI, "canonical-addresses")
+        recipientIds.map { id ->
+            if (id.toLongOrNull()?.let { it > 0 } != true) return null
+            queryBackupRows(canonicalUri, arrayOf(Mms.Addr.ADDRESS), "_id = ?", arrayOf(id)).use {
+                if (it.moveToFirst()) it.getString(0) ?: return null else return null
+            }
+        }
+    }.getOrNull()
 
-        val projection = arrayOf(Mms.Addr.ADDRESS, Mms.Addr.TYPE, Mms.Addr.CHARSET)
-        val selection = "${Mms.Addr.MSG_ID}= ?"
-        val selectionArgs = arrayOf(messageId.toString())
-        context.queryCursor(uri, projection, selection, selectionArgs) { cursor ->
-            val address = cursor.getStringValue(Mms.Addr.ADDRESS)
-            val type = cursor.getIntValue(Mms.Addr.TYPE)
-            val charset = cursor.getIntValue(Mms.Addr.CHARSET)
-            addresses.add(MmsAddress(address, type, charset))
-        }
-        return addresses
+    private companion object {
+        val SMS_COLUMNS = arrayOf(
+            Sms._ID, Sms.SUBSCRIPTION_ID, Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.DATE_SENT, Sms.LOCKED,
+            Sms.PROTOCOL, Sms.READ, Sms.STATUS, Sms.TYPE, Sms.SERVICE_CENTER,
+        )
+        val MMS_COLUMNS = arrayOf(
+            Mms._ID, Mms.THREAD_ID, Mms.CREATOR, Mms.CONTENT_TYPE, Mms.DELIVERY_REPORT, Mms.DATE, Mms.DATE_SENT,
+            Mms.LOCKED, Mms.MESSAGE_TYPE, Mms.MESSAGE_BOX, Mms.READ, Mms.READ_REPORT, Mms.SEEN, Mms.TEXT_ONLY,
+            Mms.STATUS, Mms.SUBJECT, Mms.SUBJECT_CHARSET, Mms.SUBSCRIPTION_ID, Mms.TRANSACTION_ID,
+        )
     }
 }
+
+internal const val CACHED_BACKUP_MESSAGES = """
+    SELECT m.id FROM messages AS m
+    WHERE m.is_mms = ? AND m.is_scheduled = 0 AND m.thread_id > 0
+        AND NOT EXISTS (SELECT 1 FROM recycle_bin_messages AS r WHERE r.id = m.id AND r.source = m.is_mms)
+    ORDER BY m.id ASC
+"""
+
+internal data class BackupExportResult(val exported: Long, val omittedCached: Long)
+
+/** Aligns provider IDs with the visible local cache, with one cached row of look-ahead. */
+internal class CachedBackupMessages(private val nextCachedId: () -> Long?) {
+    private var cachedId = nextCachedId()
+    private var count = 0L
+
+    fun seeProviderMessage(providerId: Long) {
+        while (cachedId?.let { it < providerId } == true) {
+            count++
+            cachedId = nextCachedId()
+        }
+        if (cachedId == providerId) cachedId = nextCachedId()
+    }
+
+    fun finish(): Long {
+        while (cachedId != null) {
+            count++
+            cachedId = nextCachedId()
+        }
+        return count
+    }
+}
+
+internal fun Cursor.backupSubscription(column: String): Long {
+    val index = getColumnIndexOrThrow(column)
+    return if (isNull(index)) -1 else getLong(index)
+}
+
+@SuppressLint("NewApi")
+internal fun Cursor.readBackupPart() = MmsPart(
+    contentDisposition = getStringValueOrNull(Mms.Part.CONTENT_DISPOSITION),
+    charset = getStringValueOrNull(Mms.Part.CHARSET),
+    contentId = getStringValueOrNull(Mms.Part.CONTENT_ID),
+    contentLocation = getStringValueOrNull(Mms.Part.CONTENT_LOCATION),
+    contentType = checkNotNull(getStringValueOrNull(Mms.Part.CONTENT_TYPE)),
+    ctStart = getStringValueOrNull(Mms.Part.CT_START),
+    ctType = getStringValueOrNull(Mms.Part.CT_TYPE),
+    filename = getStringValueOrNull(Mms.Part.FILENAME),
+    name = getStringValueOrNull(Mms.Part.NAME),
+    sequenceOrder = getIntValue(Mms.Part.SEQ),
+    text = getStringValueOrNull(Mms.Part.TEXT),
+)
+
+@SuppressLint("NewApi")
+internal fun Context.readBackupMmsParts(messageId: Long) = queryBackupRows(
+    mmsPartUri(messageId), arrayOf(
+        Mms.Part._ID, Mms.Part.CONTENT_DISPOSITION, Mms.Part.CHARSET, Mms.Part.CONTENT_ID,
+        Mms.Part.CONTENT_LOCATION, Mms.Part.CONTENT_TYPE, Mms.Part.CT_START, Mms.Part.CT_TYPE,
+        Mms.Part.FILENAME, Mms.Part.NAME, Mms.Part.SEQ, Mms.Part.TEXT,
+    ),
+    order = "${Mms.Part.SEQ} ASC, ${Mms.Part._ID} ASC",
+)
+
+internal fun Context.openBackupPart(partId: Long) =
+    contentResolver.openInputStream("content://mms/part/$partId".toUri())
+        ?: throw IOException("Cannot read MMS attachment")

@@ -13,6 +13,7 @@ import jakarta.mail.internet.MimeMessage
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException
 import org.eclipse.angus.mail.smtp.SMTPSenderFailedException
+import org.eclipse.angus.mail.smtp.SMTPTransport
 import java.io.IOException
 import java.util.Date
 import java.util.Properties
@@ -29,13 +30,13 @@ sealed interface MailSendResult {
 class SmtpMailClient internal constructor(
     private val transportFactory: (Session) -> Transport,
 ) {
-    constructor() : this({ it.getTransport("smtp") })
+    constructor() : this(::SmtpSubmissionTransport)
     fun send(config: SmtpRuntimeConfig, message: ForwardMessageEntity, maySubmit: () -> Boolean): MailSendResult {
         val envelope = MailEnvelopeFactory.from(message)
         val session = Session.getInstance(createProperties())
         var transport: Transport? = null
 
-        var submitted = false
+        var sending = false
         return try {
             val mimeMessage = createMimeMessage(
                 session = session,
@@ -47,11 +48,14 @@ class SmtpMailClient internal constructor(
             transport = transportFactory(session)
             transport.connect(SmtpConfig.HOST, SmtpConfig.PORT, config.senderEmail, config.authorizationCode)
             if (!maySubmit()) return MailSendResult.Invalidated
-            submitted = true
+            sending = true
             transport.sendMessage(mimeMessage, mimeMessage.allRecipients)
             MailSendResult.Success
         } catch (error: Exception) {
-            classifyFailure(error, submitted)
+            val mayHaveBeenAccepted = (transport as? SmtpSubmissionTransport)?.dataCompletionStarted ?: sending
+            // Angus retains the numeric AUTH reply on the transport instead of the exception.
+            val connectReplyCode = if (sending) null else (transport as? SMTPTransport)?.lastReturnCode
+            classifyFailure(error, mayHaveBeenAccepted, connectReplyCode)
         } finally {
             runCatching { transport?.close() }
         }
@@ -68,6 +72,7 @@ class SmtpMailClient internal constructor(
         setProperty("mail.smtp.connectiontimeout", SmtpConfig.CONNECTION_TIMEOUT_MS.toString())
         setProperty("mail.smtp.timeout", SmtpConfig.READ_TIMEOUT_MS.toString())
         setProperty("mail.smtp.writetimeout", SmtpConfig.WRITE_TIMEOUT_MS.toString())
+        setProperty("mail.smtp.chunksize", "0")
         setProperty("mail.debug", "false")
     }
 
@@ -86,8 +91,13 @@ class SmtpMailClient internal constructor(
         setHeader("Message-ID", "<${envelope.messageId}>")
     }
 
-    internal fun classifyFailure(error: Throwable, submitted: Boolean = false): MailSendResult {
+    internal fun classifyFailure(
+        error: Throwable,
+        mayHaveBeenAccepted: Boolean = false,
+        connectReplyCode: Int? = null,
+    ): MailSendResult {
         val chain = throwableChain(error)
+        val authentication = chain.any { it is AuthenticationFailedException }
         val responseCode = chain.firstNotNullOfOrNull { throwable ->
             when (throwable) {
                 is SMTPAddressFailedException -> throwable.returnCode
@@ -95,15 +105,14 @@ class SmtpMailClient internal constructor(
                 is SMTPSendFailedException -> throwable.returnCode
                 else -> null
             }?.takeIf { it in 400..599 }
-        }
-        val authentication = chain.any { it is AuthenticationFailedException }
+        } ?: connectReplyCode?.takeIf { authentication && it in 400..599 }
         val possiblyAccepted = chain.filterIsInstance<jakarta.mail.SendFailedException>()
             .any { !it.validSentAddresses.isNullOrEmpty() }
         val category = when {
-            submitted && (possiblyAccepted || responseCode == null) -> "SMTP_UNKNOWN"
+            mayHaveBeenAccepted && (possiblyAccepted || responseCode == null) -> "SMTP_UNKNOWN"
+            responseCode in 400..499 -> "SMTP_TEMPORARY"
             authentication -> "SMTP_AUTH"
             responseCode in 500..599 -> "SMTP_REJECTED"
-            responseCode in 400..499 -> "SMTP_TEMPORARY"
             chain.any { it is IOException } -> "SMTP_NETWORK"
             else -> "SMTP_TEMPORARY"
         }
@@ -135,5 +144,16 @@ class SmtpMailClient internal constructor(
 
     private companion object {
         const val TAG = "SmtpMailClient"
+    }
+}
+
+internal open class SmtpSubmissionTransport(session: Session) : SMTPTransport(session, null) {
+    var dataCompletionStarted = false
+        private set
+
+    override fun finishData() {
+        // Only now can the DATA terminator reach the server and leave its final reply uncertain.
+        dataCompletionStarted = true
+        super.finishData()
     }
 }

@@ -152,7 +152,7 @@ class SettingsActivity : SimpleActivity() {
             it.setTextColor(getProperPrimaryColor())
         }
 
-        com.raku.smsrelay.ui.LiquidGlassFossifyTheme.styleSettingsScreen(this, binding)
+        com.raku.smsrelay.ui.RelayTheme.styleSettingsScreen(this, binding)
     }
 
     private fun setupMessagesExport() {
@@ -258,7 +258,7 @@ class SettingsActivity : SimpleActivity() {
             RadioGroupDialog(this@SettingsActivity, items, config.fontSize) {
                 config.fontSize = it as Int
                 settingsFontSize.text = getFontSizeText()
-                com.raku.smsrelay.ui.LiquidGlassFossifyTheme.styleSettingsScreen(
+                com.raku.smsrelay.ui.RelayTheme.styleSettingsScreen(
                     this@SettingsActivity,
                     binding,
                 )

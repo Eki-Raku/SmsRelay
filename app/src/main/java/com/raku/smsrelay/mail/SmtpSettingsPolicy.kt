@@ -4,6 +4,20 @@ import com.raku.smsrelay.data.SmtpRuntimeConfig
 import com.raku.smsrelay.data.SmtpSettings
 
 object SmtpSettingsPolicy {
+    fun useSelfDelivery(saved: SmtpSettings): Boolean =
+        (saved.senderEmail.isBlank() && saved.recipientEmail.isBlank()) ||
+            SmtpConfig.normalizeQqEmail(saved.senderEmail)?.let {
+                it == SmtpConfig.normalizeQqEmail(saved.recipientEmail)
+            } == true
+
+    fun senderForDelivery(selfDelivery: Boolean, sender: String, recipient: String): String =
+        if (selfDelivery) recipient else sender
+
+    fun canReuseCode(saved: SmtpSettings, sender: String): Boolean =
+        saved.hasAuthorizationCode && SmtpConfig.normalizeQqEmail(sender)?.let {
+            it == SmtpConfig.normalizeQqEmail(saved.senderEmail)
+        } == true
+
     fun authorizationCodeUpdate(value: String): String? = value.trim().ifBlank { null }
 
     fun hasUnsavedTestSettings(

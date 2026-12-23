@@ -3,13 +3,10 @@ package org.fossify.messages.dialogs
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.provider.DocumentsContract
-import androidx.appcompat.app.AlertDialog
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.encodeToStream
-import org.fossify.commons.extensions.getAlertDialogBuilder
+import com.raku.smsrelay.ui.RelayTokens
+import com.raku.smsrelay.ui.RelayUi
 import org.fossify.commons.extensions.getCurrentFormattedDateTime
 import org.fossify.commons.extensions.isAValidFilename
-import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.value
@@ -18,7 +15,9 @@ import org.fossify.messages.R
 import org.fossify.messages.activities.SimpleActivity
 import org.fossify.messages.databinding.DialogExportMessagesBinding
 import org.fossify.messages.extensions.config
+import org.fossify.messages.helpers.BackupDocumentCleanupException
 import org.fossify.messages.helpers.MessagesReader
+import org.fossify.messages.helpers.writeBackupDocument
 
 class ExportMessagesDialog(
     private val activity: SimpleActivity,
@@ -36,56 +35,59 @@ class ExportMessagesDialog(
     }
 
     init {
-        activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok, null)
-            .setNegativeButton(org.fossify.commons.R.string.cancel, null)
-            .apply {
-                activity.setupDialogStuff(
-                    view = binding.root,
-                    dialog = this,
-                    titleId = R.string.export_messages
-                ) { alertDialog ->
-                    alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        config.exportSms = binding.exportSmsCheckbox.isChecked
-                        config.exportMms = binding.exportMmsCheckbox.isChecked
-                        val filename = binding.exportMessagesFilename.value
-                        when {
-                            filename.isEmpty() -> activity.toast(org.fossify.commons.R.string.empty_name)
-                            !config.exportSms && !config.exportMms -> activity.toast(R.string.no_option_selected)
-                            filename.isAValidFilename() -> {
-                                alertDialog.dismiss()
-                                callback(filename, config.exportSms, config.exportMms)
-                            }
-                            else -> activity.toast(org.fossify.commons.R.string.invalid_name)
+        RelayUi.showCustomDialog(
+            context = activity,
+            palette = RelayTokens.palette(activity),
+            title = activity.getString(R.string.export_messages),
+            customView = binding.root,
+            positiveLabel = activity.getString(org.fossify.commons.R.string.ok),
+            negativeLabel = activity.getString(org.fossify.commons.R.string.cancel),
+            onPositiveClick = { ctrl ->
+                config.exportSms = binding.exportSmsCheckbox.isChecked
+                config.exportMms = binding.exportMmsCheckbox.isChecked
+                val filename = binding.exportMessagesFilename.value
+                when {
+                    filename.isEmpty() -> activity.toast(org.fossify.commons.R.string.empty_name)
+                    !config.exportSms && !config.exportMms -> activity.toast(R.string.no_option_selected)
+                    filename.isAValidFilename() -> {
+                        ctrl.dismiss {
+                            callback(filename, config.exportSms, config.exportMms)
                         }
                     }
+                    else -> activity.toast(org.fossify.commons.R.string.invalid_name)
                 }
-            }
+            },
+        )
     }
 
 }
 
-@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 fun exportMessages(activity: SimpleActivity, uri: Uri, sms: Boolean, mms: Boolean) {
     ensureBackgroundThread {
-        var success = false
+        val resolver = activity.contentResolver
         try {
-            MessagesReader(activity).getMessagesToExport(sms, mms) { messages ->
-                if (messages.isEmpty()) {
-                    activity.toast(org.fossify.commons.R.string.no_entries_for_exporting)
-                } else {
-                    val json = Json { encodeDefaults = true }
-                    checkNotNull(activity.contentResolver.openOutputStream(uri, "rwt")).buffered().use {
-                        json.encodeToStream(messages, it)
-                    }
-                    success = true
-                    activity.toast(org.fossify.commons.R.string.exporting_successful)
-                }
+            val result = writeBackupDocument(
+                open = { checkNotNull(resolver.openOutputStream(uri, "rwt")).buffered() },
+                write = { output -> MessagesReader(activity).export(output, sms, mms) },
+                discard = {
+                    val deleted = runCatching { DocumentsContract.deleteDocument(resolver, uri) }.getOrDefault(false)
+                    if (!deleted) checkNotNull(resolver.openOutputStream(uri, "rwt")).close()
+                },
+            )
+            when {
+                result.omittedCached > 0 && result.exported == 0L -> activity.toast(
+                    activity.getString(R.string.export_cached_messages_unavailable, result.omittedCached)
+                )
+                result.omittedCached > 0 -> activity.toast(
+                    activity.getString(R.string.export_messages_with_omissions, result.omittedCached)
+                )
+                result.exported == 0L -> activity.toast(org.fossify.commons.R.string.no_entries_for_exporting)
+                else -> activity.toast(org.fossify.commons.R.string.exporting_successful)
             }
+        } catch (_: BackupDocumentCleanupException) {
+            activity.toast(R.string.export_incomplete_document)
         } catch (error: Exception) {
             activity.showErrorToast(error)
-        } finally {
-            if (!success) runCatching { DocumentsContract.deleteDocument(activity.contentResolver, uri) }
         }
     }
 }

@@ -24,13 +24,6 @@ object ReceiverUtils {
         }
     }
 
-    fun isMessageFilteredOut(context: Context, body: String): Boolean {
-        for (blockedKeyword in context.config.blockedKeywords) {
-            if (body.contains(blockedKeyword, ignoreCase = true)) {
-                return true
-            }
-        }
-
-        return false
-    }
+    fun isMessageFilteredOut(context: Context, body: String): Boolean =
+        context.config.blockedKeywords.any { it.isNotBlank() && body.contains(it, ignoreCase = true) }
 }

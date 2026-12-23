@@ -14,6 +14,7 @@ import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.messages.extensions.recoverOrphanedScheduledOutbox
 import org.fossify.messages.extensions.rescheduleAllScheduledMessages
 import org.fossify.messages.helpers.MessagingCache
+import org.fossify.messages.messaging.SmsGroupSends
 
 class App : FossifyApp() {
     override val isAppLockFeatureAvailable = true
@@ -36,6 +37,7 @@ class App : FossifyApp() {
         }
 
         ensureBackgroundThread {
+            SmsGroupSends.recover(this)
             recoverOrphanedScheduledOutbox()
             rescheduleAllScheduledMessages()
         }

@@ -1,9 +1,26 @@
 package org.fossify.messages.activities
 
+import android.view.View
+import com.google.android.material.appbar.MaterialToolbar
+import com.raku.smsrelay.ui.RelayTheme
+import com.raku.smsrelay.ui.RelayPalette
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.messages.R
 
 open class SimpleActivity : BaseSimpleActivity() {
+    protected fun applyRelayBar(
+        appBar: View,
+        toolbar: MaterialToolbar,
+        rootView: View? = null,
+        grouped: Boolean = false,
+    ): RelayPalette = RelayTheme.styleAppBar(
+        activity = this,
+        appBar = appBar,
+        toolbar = toolbar,
+        rootBackground = rootView,
+        groupedSurface = grouped,
+    )
+
     override fun getAppIconIDs() = arrayListOf(
         R.mipmap.ic_launcher_red,
         R.mipmap.ic_launcher_pink,

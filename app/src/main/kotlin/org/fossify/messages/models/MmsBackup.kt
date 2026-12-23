@@ -4,50 +4,66 @@ import android.content.ContentValues
 import android.provider.Telephony
 import androidx.core.content.contentValuesOf
 import com.google.gson.annotations.SerializedName
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class MmsBackup(
     @SerializedName("creator")
-    val creator: String?,
+    val creator: String? = null,
     @SerializedName("ct_t")
-    val contentType: String?,
+    @JsonNames("ct_t")
+    val contentType: String? = null,
     @SerializedName("d_rpt")
+    @JsonNames("d_rpt")
     val deliveryReport: Int,
     @SerializedName("date")
     val date: Long,
     @SerializedName("date_sent")
+    @JsonNames("date_sent")
     val dateSent: Long,
     @SerializedName("locked")
     val locked: Int,
     @SerializedName("m_type")
+    @JsonNames("m_type")
     val messageType: Int,
     @SerializedName("msg_box")
+    @JsonNames("msg_box")
     val messageBox: Int,
     @SerializedName("read")
     val read: Int,
     @SerializedName("rr")
+    @JsonNames("rr")
     val readReport: Int,
     @SerializedName("seen")
     val seen: Int,
     @SerializedName("text_only")
+    @JsonNames("text_only")
     val textOnly: Int,
     @SerializedName("st")
-    val status: String?,
+    @JsonNames("st")
+    val status: String? = null,
     @SerializedName("sub")
-    val subject: String?,
+    @JsonNames("sub")
+    val subject: String? = null,
     @SerializedName("sub_cs")
-    val subjectCharSet: String?,
+    @JsonNames("sub_cs")
+    val subjectCharSet: String? = null,
     @SerializedName("sub_id")
-    val subscriptionId: Long,
+    @JsonNames("sub_id")
+    val subscriptionId: Long = -1,
     @SerializedName("tr_id")
-    val transactionId: String?,
+    @JsonNames("tr_id")
+    val transactionId: String? = null,
     @SerializedName("addresses")
     val addresses: List<MmsAddress>,
     @SerializedName("parts")
     val parts: List<MmsPart>,
 
     override val backupType: BackupType = BackupType.MMS,
+    val peers: Set<String>? = null,
 ) : MessagesBackup() {
 
     fun toContentValues(): ContentValues {

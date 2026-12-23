@@ -14,103 +14,49 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.PathInterpolator
 import org.fossify.messages.R
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.sin
-import kotlin.math.sqrt
 
-/**
- * Closed-form Apple SwiftUI Spring(duration, bounce) interpolator.
- * Maps perceptual duration (s) & bounce to physical stiffness (2*pi/duration)^2
- * and dampingRatio (1 - bounce for bounce >= 0).
- */
-class AppleSpringInterpolator(
-    private val durationSec: Float,
-    private val bounce: Float,
-) : TimeInterpolator {
-    private val omega0 = (2.0 * PI) / durationSec.coerceAtLeast(MIN_DURATION_SEC)
-    private val zeta = if (bounce >= 0f) {
-        (1.0 - bounce).coerceAtLeast(MIN_ZETA)
-    } else {
-        1.0 / (1.0 + bounce).coerceAtLeast(MIN_ZETA)
-    }
-    private val settlingWindowSec = durationSec.coerceAtLeast(MIN_DURATION_SEC) * SETTLING_MULTIPLIER
+/** Material 3 timing and easing shared by Views, dialogs and sheets. */
+object RelayMotion {
+    // M3 duration tokens matching KmsMotionTokens
+    const val SHORT_2_MS = 100L
+    const val SHORT_3_MS = 150L
+    const val SHORT_4_MS = 200L
+    const val MEDIUM_1_MS = 250L
+    const val MEDIUM_2_MS = 300L
 
-    override fun getInterpolation(input: Float): Float {
-        if (input <= 0f) return 0f
-        if (input >= 1f) return 1f
-        val tau = input * settlingWindowSec
-        return if (zeta < 1.0) {
-            val sqrtTerm = sqrt(1.0 - zeta * zeta)
-            val omegaD = omega0 * sqrtTerm
-            val decay = exp(-zeta * omega0 * tau)
-            val value = 1.0 - decay * (cos(omegaD * tau) + (zeta / sqrtTerm) * sin(omegaD * tau))
-            value.toFloat()
-        } else {
-            val decay = exp(-omega0 * tau)
-            (1.0 - decay * (1.0 + omega0 * tau)).toFloat()
-        }
-    }
+    const val PRESS_DURATION_MS = SHORT_2_MS
+    const val DIALOG_ENTER_MS = MEDIUM_1_MS
+    const val DIALOG_EXIT_MS = SHORT_3_MS
+    const val DIALOG_DIM_IN_MS = SHORT_4_MS
+    const val DIALOG_DIM_OUT_MS = SHORT_3_MS
+    const val SHEET_ENTER_MS = MEDIUM_2_MS
+    const val MENU_ENTER_MS = SHORT_4_MS
+    const val ERROR_SHAKE_DURATION_MS = 180L
+    const val ERROR_SHAKE_OFFSET_DP = 4f
+    const val ERROR_PILL_ENTER_MS = SHORT_4_MS
+    const val ERROR_PILL_EXIT_MS = SHORT_3_MS
 
-    companion object {
-        private const val MIN_DURATION_SEC = 0.05f
-        private const val MIN_ZETA = 0.05
-        private const val SETTLING_MULTIPLIER = 1.5f
-    }
-}
+    // Calm M3 press & modal scales (subtle press-in, zero swell/bounce)
+    const val SCALE_PILL_PRESS = 0.985f
+    const val SCALE_DIALOG_ENTER = 0.94f
+    const val SCALE_DIALOG_EXIT = 0.96f
+    const val DIALOG_DIM_AMOUNT = 0.32f
 
-object LiquidGlassMotion {
-    const val PRESS_DURATION_MS = 90L
-    const val REDUCED_FADE_MS = 100L
-    const val STATE_CROSSFADE_MS = 160L
-    const val ROW_HIGHLIGHT_IN_MS = 90L
-    const val ROW_HIGHLIGHT_OUT_MS = 180L
-    const val DIALOG_EXIT_MS = 180L
-    const val ERROR_SHAKE_DURATION_MS = 280L
-    const val ERROR_SHAKE_OFFSET_DP = 6f
+    private const val ERROR_PILL_SLIDE_DP = 6f
+    private const val MIN_REDUCED_SCALE = 0f
 
-    const val SCALE_PROMINENT_PRESS = 0.91f
-    const val SCALE_PILL_PRESS = 0.96f
-    const val SCALE_DIALOG_ENTER = 1.08f
-    const val SCALE_DIALOG_EXIT = 0.94f
-
-    const val SPRING_SNAPPY_RELEASE_SEC = 0.30f
-    const val SPRING_SNAPPY_STD_SEC = 0.35f
-    const val SPRING_SWITCH_SEC = 0.35f
-    const val SPRING_SMOOTH_SEC = 0.50f
-    const val BOUNCE_SMOOTH = 0.00f
-    const val BOUNCE_SNAPPY = 0.15f
-    const val BOUNCE_SNAPPY_PROMINENT = 0.20f
-    const val BOUNCE_BOUNCY = 0.30f
-
-    private const val ANIMATOR_SETTLE_MULTIPLIER = 1.5f
-    private const val MILLIS_PER_SEC = 1000f
-    private const val CONTROL_X1 = 0.20f
-    private const val CONTROL_Y1 = 0.00f
-    private const val CONTROL_X2 = 0.00f
-    private const val CONTROL_Y2 = 1.00f
-    private const val EASE_IN_OUT_X1 = 0.42f
-    private const val EASE_IN_OUT_X2 = 0.58f
-    private const val SHAKE_HALF_FACTOR = 0.66f
-
-    val pressEase: TimeInterpolator = PathInterpolator(CONTROL_X1, CONTROL_Y1, CONTROL_X2, CONTROL_Y2)
-    val standardEaseInOut: TimeInterpolator = PathInterpolator(EASE_IN_OUT_X1, 0f, EASE_IN_OUT_X2, 1f)
-    val snappyReleaseSpring: TimeInterpolator =
-        AppleSpringInterpolator(SPRING_SNAPPY_RELEASE_SEC, BOUNCE_SNAPPY_PROMINENT)
-    val snappySpring: TimeInterpolator = AppleSpringInterpolator(SPRING_SNAPPY_STD_SEC, BOUNCE_SNAPPY)
-    val switchReleaseSpring: TimeInterpolator = AppleSpringInterpolator(SPRING_SWITCH_SEC, BOUNCE_BOUNCY)
-    val smoothSpring: TimeInterpolator = AppleSpringInterpolator(SPRING_SMOOTH_SEC, BOUNCE_SMOOTH)
+    // M3 Bezier curves (KmsMotionTokens)
+    val standardEasing: TimeInterpolator = PathInterpolator(0.20f, 0.00f, 0.00f, 1.00f)
+    val standardDecelerate: TimeInterpolator = PathInterpolator(0.00f, 0.00f, 0.00f, 1.00f)
+    val standardAccelerate: TimeInterpolator = PathInterpolator(0.30f, 0.00f, 1.00f, 1.00f)
+    val emphasizedDecelerate: TimeInterpolator = PathInterpolator(0.05f, 0.70f, 0.10f, 1.00f)
 
     fun isReduceMotionEnabled(context: Context): Boolean {
         val scale = runCatching {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }.getOrDefault(1f)
-        return scale == 0f
+        return scale <= MIN_REDUCED_SCALE
     }
-
-    fun settlingDurationMs(durationSec: Float): Long =
-        (durationSec * ANIMATOR_SETTLE_MULTIPLIER * MILLIS_PER_SEC).toLong()
 
     @SuppressLint("ClickableViewAccessibility")
     fun attachInteractivePress(
@@ -129,16 +75,19 @@ object LiquidGlassMotion {
             pressAnimator?.cancel()
             if (isReduceMotionEnabled(view.context)) {
                 currentProgress = target
+                scaleTarget.scaleX = 1f
+                scaleTarget.scaleY = 1f
                 onPressProgress?.invoke(target)
                 return
             }
+            val safeScale = pressedScale.coerceIn(0.95f, 1.0f)
             pressAnimator = ValueAnimator.ofFloat(currentProgress, target).apply {
                 this.duration = duration
                 this.interpolator = interpolator
                 addUpdateListener { anim ->
                     val progress = anim.animatedValue as Float
                     currentProgress = progress
-                    val scale = 1f - (1f - pressedScale) * progress
+                    val scale = 1f + (safeScale - 1f) * progress
                     scaleTarget.scaleX = scale
                     scaleTarget.scaleY = scale
                     onPressProgress?.invoke(progress)
@@ -160,16 +109,16 @@ object LiquidGlassMotion {
             if (!v.isEnabled) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    animateTo(1f, PRESS_DURATION_MS, pressEase)
+                    animateTo(1f, PRESS_DURATION_MS, standardEasing)
                 }
                 MotionEvent.ACTION_UP -> {
                     if (hapticOnClick) {
                         v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     }
-                    animateTo(0f, settlingDurationMs(SPRING_SNAPPY_RELEASE_SEC), snappyReleaseSpring)
+                    animateTo(0f, SHORT_3_MS, standardDecelerate)
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    animateTo(0f, settlingDurationMs(SPRING_SNAPPY_RELEASE_SEC), snappyReleaseSpring)
+                    animateTo(0f, SHORT_3_MS, standardDecelerate)
                 }
             }
             false
@@ -202,6 +151,9 @@ object LiquidGlassMotion {
             shake = null
             view.animate().setListener(null).cancel()
             view.translationX = 0f
+            view.translationY = 0f
+            view.scaleX = 1f
+            view.scaleY = 1f
             targetVisible?.let {
                 view.alpha = if (it) 1f else 0f
                 view.visibility = if (it) View.VISIBLE else View.GONE
@@ -220,7 +172,6 @@ object LiquidGlassMotion {
             return
         }
         val delta = view.context.dpF(ERROR_SHAKE_OFFSET_DP)
-        val midDelta = delta * SHAKE_HALF_FACTOR
         val lifecycle = motionLifecycle(view)
         lifecycle.shake?.cancel()
         lifecycle.shake = ObjectAnimator.ofFloat(
@@ -229,42 +180,53 @@ object LiquidGlassMotion {
             0f,
             -delta,
             delta,
-            -midDelta,
-            midDelta,
+            -delta / 2f,
+            delta / 2f,
             0f,
         ).apply {
             duration = ERROR_SHAKE_DURATION_MS
-            interpolator = standardEaseInOut
+            interpolator = standardEasing
             start()
         }
     }
 
-    fun crossfadeTextVisibility(view: View, visible: Boolean) {
+    fun crossfadeErrorPill(view: View, visible: Boolean) {
         motionLifecycle(view).targetVisible = visible
         view.animate().setListener(null).cancel()
-        val targetAlpha = if (visible) 1f else 0f
-        if (visible && view.visibility != View.VISIBLE) {
-            view.alpha = 0f
-            view.visibility = View.VISIBLE
-        }
         if (isReduceMotionEnabled(view.context)) {
-            view.animate().alpha(targetAlpha).setDuration(REDUCED_FADE_MS)
-                .setListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        if (!visible) view.visibility = View.GONE
-                    }
-                }).start()
+            view.translationY = 0f
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.alpha = if (visible) 1f else 0f
+            view.visibility = if (visible) View.VISIBLE else View.GONE
             return
         }
-        view.animate()
-            .alpha(targetAlpha)
-            .setDuration(STATE_CROSSFADE_MS)
-            .setInterpolator(standardEaseInOut)
-            .setListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (!visible) view.visibility = View.GONE
-                }
-            })
-            .start()
+        if (visible) {
+            view.visibility = View.VISIBLE
+            view.alpha = 0f
+            view.translationY = view.context.dpF(ERROR_PILL_SLIDE_DP)
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(ERROR_PILL_ENTER_MS)
+                .setInterpolator(standardDecelerate)
+                .setListener(null)
+                .start()
+        } else if (view.visibility == View.VISIBLE) {
+            view.animate()
+                .alpha(0f)
+                .translationY(-view.context.dpF(ERROR_PILL_SLIDE_DP))
+                .setDuration(ERROR_PILL_EXIT_MS)
+                .setInterpolator(standardAccelerate)
+                .setListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        view.visibility = View.GONE
+                        view.translationY = 0f
+                    }
+                })
+                .start()
+        }
     }
 }

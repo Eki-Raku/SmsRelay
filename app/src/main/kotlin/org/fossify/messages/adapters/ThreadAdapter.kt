@@ -379,9 +379,9 @@ class ThreadAdapter(
         val groupedPrev = message.groupedWithPrevious
         val groupedNext = message.groupedWithNext
         val topSpaceDp = if (groupedPrev) {
-            com.raku.smsrelay.ui.LiquidGlassTokens.SPACE_XXS_DP
+            com.raku.smsrelay.ui.RelayTokens.SPACE_XXS_DP
         } else {
-            com.raku.smsrelay.ui.LiquidGlassTokens.SPACE_MD_DP
+            com.raku.smsrelay.ui.RelayTokens.SPACE_MD_DP
         }
         val density = activity.resources.displayMetrics.density
         ItemMessageBinding.bind(view).apply {
@@ -451,7 +451,7 @@ class ThreadAdapter(
         roundTopInner: Boolean,
         roundBottomInner: Boolean,
     ) {
-        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
+        val palette = com.raku.smsrelay.ui.RelayTokens.palette(activity)
         messageBinding.apply {
             with(ConstraintSet()) {
                 clone(threadMessageHolder)
@@ -471,15 +471,15 @@ class ThreadAdapter(
             }
 
             threadMessageBody.apply {
-                background = com.raku.smsrelay.ui.LiquidGlassDrawables.messageBubble(
+                background = com.raku.smsrelay.ui.RelayDrawables.messageBubble(
                     context = activity,
                     fillColor = palette.receivedBubble,
                     isSent = false,
                     roundTopInner = roundTopInner,
                     roundBottomInner = roundBottomInner,
                 )
-                setTextColor(palette.label)
-                setLinkTextColor(palette.systemBlue)
+                setTextColor(palette.onReceivedBubble)
+                setLinkTextColor(palette.primary)
             }
 
             if (!activity.isFinishing && !activity.isDestroyed) {
@@ -507,7 +507,7 @@ class ThreadAdapter(
         roundTopInner: Boolean,
         roundBottomInner: Boolean,
     ) {
-        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
+        val palette = com.raku.smsrelay.ui.RelayTokens.palette(activity)
         messageBinding.apply {
             with(ConstraintSet()) {
                 clone(threadMessageHolder)
@@ -517,7 +517,7 @@ class ThreadAdapter(
             }
 
             val bubbleColor = palette.sentSmsBubble
-            val contrastColor = Color.WHITE
+            val contrastColor = palette.onSentBubble
 
             threadMessageBody.apply {
                 updateLayoutParams<RelativeLayout.LayoutParams> {
@@ -525,7 +525,7 @@ class ThreadAdapter(
                     addRule(RelativeLayout.ALIGN_PARENT_END)
                 }
 
-                background = com.raku.smsrelay.ui.LiquidGlassDrawables.messageBubble(
+                background = com.raku.smsrelay.ui.RelayDrawables.messageBubble(
                     context = activity,
                     fillColor = bubbleColor,
                     isSent = true,

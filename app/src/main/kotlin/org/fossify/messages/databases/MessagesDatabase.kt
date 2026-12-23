@@ -9,6 +9,7 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import org.fossify.messages.helpers.Converters
+import org.fossify.messages.messaging.SmsGroupRecipient
 import org.fossify.messages.messaging.SmsSendReceipt
 import org.fossify.messages.interfaces.AttachmentsDao
 import org.fossify.messages.interfaces.ConversationsDao
@@ -30,9 +31,10 @@ import org.fossify.messages.models.RecycleBinMessage
         Message::class,
         RecycleBinMessage::class,
         Draft::class,
-        SmsSendReceipt::class
+        SmsSendReceipt::class,
+        SmsGroupRecipient::class
     ],
-    version = 12
+    version = 13
 )
 @TypeConverters(Converters::class)
 abstract class MessagesDatabase : RoomDatabase() {
@@ -69,7 +71,7 @@ abstract class MessagesDatabase : RoomDatabase() {
                             .addMigrations(MIGRATION_7_8)
                             .addMigrations(MIGRATION_8_9)
                             .addMigrations(MIGRATION_9_10)
-                            .addMigrations(MIGRATION_10_11, MIGRATION_11_12)
+                            .addMigrations(MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                             .build()
                     }
                 }
@@ -207,6 +209,18 @@ abstract class MessagesDatabase : RoomDatabase() {
                     messageId INTEGER NOT NULL PRIMARY KEY, token TEXT NOT NULL,
                     parts TEXT NOT NULL, createdAt INTEGER NOT NULL
                 )""".trimIndent())
+            }
+        }
+
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE sms_group_recipients (
+                    groupId INTEGER NOT NULL, address TEXT NOT NULL, scheduledId INTEGER, childId INTEGER,
+                    token TEXT, parts TEXT, delivery TEXT NOT NULL, needsProjection INTEGER NOT NULL,
+                    PRIMARY KEY(groupId, address)
+                )""".trimIndent())
+                db.execSQL("CREATE UNIQUE INDEX index_sms_group_recipients_childId ON sms_group_recipients(childId)")
+                db.execSQL("CREATE INDEX index_sms_group_recipients_scheduledId ON sms_group_recipients(scheduledId)")
             }
         }
     }

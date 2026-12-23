@@ -114,4 +114,9 @@
     <string name="faq_2_text">MMS 的大小受到電訊商的限制，您可以嘗試在應用程式設定中設定較小的限制。</string>
     <string name="faq_3_title">應用程式是否支援排程訊息？</string>
     <string name="faq_3_text">是的，您可以長按「送出」按鈕並選擇所需的日期和時間，以排程將訊息送出。</string>
+    <string name="export_cached_messages_unavailable">沒有可匯出的訊息。系統短訊資料庫中找不到 %1$d 則快取訊息。</string>
+    <string name="export_messages_with_omissions">備份已儲存，%1$d 則僅在快取中可見的訊息未匯出。</string>
+    <string name="export_incomplete_document">匯出失敗，無法刪除或清空未完成的備份。</string>
+    <string name="delete_recycled_selection_confirmation">要永久刪除所選對話中已移至回收筒的訊息嗎？</string>
+    <string name="restore_recycled_selection_confirmation">要還原所選對話中已移至回收筒的訊息嗎？</string>
 </resources>

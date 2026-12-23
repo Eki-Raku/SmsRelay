@@ -1,11 +1,12 @@
 package org.fossify.messages.dialogs
 
 import android.view.*
-import androidx.appcompat.widget.PopupMenu
+import com.raku.smsrelay.ui.M3MenuItem
+import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayTokens
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
 import org.fossify.commons.extensions.copyToClipboard
-import org.fossify.commons.extensions.getPopupMenuTheme
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.setupViewBackground
 import org.fossify.commons.interfaces.RefreshRecyclerViewListener
@@ -92,30 +93,19 @@ class ManageBlockedKeywordsAdapter(
 
     private fun showPopupMenu(view: View, blockedKeyword: String) {
         finishActMode()
-        val theme = activity.getPopupMenuTheme()
-        val contextTheme = ContextThemeWrapper(activity, theme)
-
-        PopupMenu(contextTheme, view, Gravity.END).apply {
-            inflate(getActionMenuId())
-            setOnMenuItemClickListener { item ->
-                val blockedKeywordId = blockedKeyword.hashCode()
-                when (item.itemId) {
-                    R.id.cab_copy_keyword -> {
-                        executeItemMenuOperation(blockedKeywordId) {
-                            copyKeywordToClipboard()
-                        }
-                    }
-
-                    R.id.cab_delete -> {
-                        executeItemMenuOperation(blockedKeywordId) {
-                            deleteSelection()
-                        }
-                    }
-                }
-                true
-            }
-            show()
-        }
+        val key = blockedKeyword.hashCode()
+        RelayUi.showM3Menu(
+            view,
+            RelayTokens.palette(activity),
+            listOf(
+                M3MenuItem(activity.getString(org.fossify.commons.R.string.copy_to_clipboard), activity.getDrawable(org.fossify.commons.R.drawable.ic_copy_vector)) {
+                    executeItemMenuOperation(key, ::copyKeywordToClipboard)
+                },
+                M3MenuItem(activity.getString(org.fossify.commons.R.string.delete), activity.getDrawable(org.fossify.commons.R.drawable.ic_delete_vector), isDestructive = true) {
+                    executeItemMenuOperation(key, ::deleteSelection)
+                },
+            ),
+        )
     }
 
     private fun executeItemMenuOperation(blockedKeywordId: Int, callback: () -> Unit) {

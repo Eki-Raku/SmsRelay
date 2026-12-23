@@ -48,6 +48,12 @@ class RecycleBinConversationsActivity : SimpleActivity() {
     override fun onResume() {
         super.onResume()
         setupTopAppBar(binding.recycleBinAppbar, NavigationIcon.Arrow)
+        val palette = applyRelayBar(
+            appBar = binding.recycleBinAppbar,
+            toolbar = binding.recycleBinToolbar,
+            rootView = binding.recycleBinCoordinator,
+        )
+        binding.noConversationsPlaceholder.setTextColor(palette.onSurfaceVariant)
         loadRecycleBinConversations()
     }
 

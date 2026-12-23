@@ -8,17 +8,6 @@ import org.junit.Test
 
 class ForwardPrivacyTest {
     @Test
-    fun onlyBootRecoveryRequiresBothBackgroundSwitches() {
-        for (background in listOf(false, true)) {
-            for (boot in listOf(false, true)) {
-                val settings = SmtpSettings(false, "", "", false, boot, background)
-                assertEquals(background, settings.shouldStartResident(fromBoot = false))
-                assertEquals(background && boot, settings.shouldStartResident(fromBoot = true))
-            }
-        }
-    }
-
-    @Test
     fun detectsCredentialsAcrossLanguagesAndJoinedParts() {
         listOf("您的驗證碼為 623048", "动态码：123456", "Your login code is 438601",
             "Your one-time password: 999111", listOf("驗證", "碼為 623048").joinToString("")

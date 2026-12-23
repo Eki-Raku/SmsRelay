@@ -5,9 +5,8 @@ import android.content.Context
 import android.content.Intent
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.helpers.ensureBackgroundThread
-import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.helpers.SCHEDULED_MESSAGE_ID
-import org.fossify.messages.helpers.THREAD_ID
+import org.fossify.messages.messaging.SCHEDULED_AT
 import org.fossify.messages.messaging.submitScheduledMessage
 
 class ScheduledMessageReceiver : BroadcastReceiver() {
@@ -15,15 +14,11 @@ class ScheduledMessageReceiver : BroadcastReceiver() {
         val pending = goAsync()
         ensureBackgroundThread {
             try {
-                val threadId = intent.getLongExtra(THREAD_ID, 0L)
+                if (!intent.hasExtra(SCHEDULED_MESSAGE_ID)) return@ensureBackgroundThread
                 val messageId = intent.getLongExtra(SCHEDULED_MESSAGE_ID, 0L)
-                if (threadId == 0L || messageId == 0L) return@ensureBackgroundThread
-                val message = context.messagesDB.getScheduledMessageWithId(threadId, messageId)
-                    ?: return@ensureBackgroundThread
-                val plannedAt = intent.getLongExtra("scheduled_at", message.millis())
-                if (plannedAt == message.millis() && System.currentTimeMillis() >= plannedAt) {
-                    context.submitScheduledMessage(message, manual = false)
-                }
+                val plannedAt = intent.getLongExtra(SCHEDULED_AT, 0L).takeIf { it > 0L }
+                if (intent.data != null && plannedAt == null) return@ensureBackgroundThread
+                context.submitScheduledMessage(messageId, plannedAt, manual = false)
             } catch (error: Exception) {
                 context.showErrorToast(error)
             } finally {

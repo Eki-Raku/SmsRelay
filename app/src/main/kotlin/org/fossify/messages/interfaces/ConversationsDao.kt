@@ -7,26 +7,45 @@ import androidx.room.Query
 import org.fossify.messages.models.Conversation
 import org.fossify.messages.models.ConversationWithSnippetOverride
 
+private const val VISIBLE_SNIPPET =
+    "(SELECT messages.body FROM messages LEFT JOIN recycle_bin_messages ON " + RECYCLE_BIN_IDENTITY +
+        " WHERE messages.thread_id = conversations.thread_id AND recycle_bin_messages.id IS NULL" +
+        " ORDER BY messages.date DESC, messages.is_scheduled DESC, messages.is_mms DESC, messages.id DESC LIMIT 1)"
+private const val RECYCLED_SNIPPET =
+    "(SELECT messages.body FROM messages JOIN recycle_bin_messages ON " + RECYCLE_BIN_IDENTITY +
+        " WHERE messages.thread_id = conversations.thread_id" +
+        " ORDER BY messages.date DESC, messages.is_mms DESC, messages.id DESC LIMIT 1)"
+private const val CONVERSATION_SNIPPET =
+    "COALESCE(" + VISIBLE_SNIPPET +
+        ", CASE WHEN EXISTS (SELECT 1 FROM messages JOIN recycle_bin_messages ON " + RECYCLE_BIN_IDENTITY +
+        " WHERE messages.thread_id = conversations.thread_id) THEN '' END)"
+internal const val NON_ARCHIVED_CONVERSATIONS =
+    "SELECT " + CONVERSATION_SNIPPET + " AS new_snippet, * FROM conversations WHERE archived = 0"
+internal const val ARCHIVED_CONVERSATIONS =
+    "SELECT " + CONVERSATION_SNIPPET + " AS new_snippet, * FROM conversations WHERE archived = 1"
+internal const val RECYCLED_CONVERSATIONS =
+    "SELECT " + RECYCLED_SNIPPET + " AS new_snippet, * FROM conversations WHERE new_snippet IS NOT NULL"
+
 @Dao
 interface ConversationsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insertOrUpdate(conversation: Conversation): Long
 
-    @Query("SELECT (SELECT body FROM messages LEFT OUTER JOIN recycle_bin_messages ON messages.id = recycle_bin_messages.id WHERE recycle_bin_messages.id IS NULL AND messages.thread_id = conversations.thread_id ORDER BY messages.date DESC LIMIT 1) as new_snippet, * FROM conversations WHERE archived = 0")
+    @Query(NON_ARCHIVED_CONVERSATIONS)
     fun getNonArchivedWithLatestSnippet(): List<ConversationWithSnippetOverride>
 
     fun getNonArchived(): List<Conversation> {
         return getNonArchivedWithLatestSnippet().map { it.toConversation() }
     }
 
-    @Query("SELECT (SELECT body FROM messages LEFT OUTER JOIN recycle_bin_messages ON messages.id = recycle_bin_messages.id WHERE recycle_bin_messages.id IS NULL AND messages.thread_id = conversations.thread_id ORDER BY messages.date DESC LIMIT 1) as new_snippet, * FROM conversations WHERE archived = 1")
+    @Query(ARCHIVED_CONVERSATIONS)
     fun getAllArchivedWithLatestSnippet(): List<ConversationWithSnippetOverride>
 
     fun getAllArchived(): List<Conversation> {
         return getAllArchivedWithLatestSnippet().map { it.toConversation() }
     }
 
-    @Query("SELECT (SELECT body FROM messages LEFT OUTER JOIN recycle_bin_messages ON messages.id = recycle_bin_messages.id WHERE recycle_bin_messages.id IS NOT NULL AND messages.thread_id = conversations.thread_id ORDER BY messages.date DESC LIMIT 1) as new_snippet, * FROM conversations WHERE (SELECT COUNT(*) FROM messages LEFT OUTER JOIN recycle_bin_messages ON messages.id = recycle_bin_messages.id WHERE recycle_bin_messages.id IS NOT NULL AND messages.thread_id = conversations.thread_id) > 0")
+    @Query(RECYCLED_CONVERSATIONS)
     fun getAllWithMessagesInRecycleBinWithLatestSnippet(): List<ConversationWithSnippetOverride>
 
     fun getAllWithMessagesInRecycleBin(): List<Conversation> {

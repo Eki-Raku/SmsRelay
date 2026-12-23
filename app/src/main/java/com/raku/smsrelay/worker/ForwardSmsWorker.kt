@@ -6,8 +6,11 @@ import android.content.Context
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
+import androidx.work.ListenableWorker.Result
 import androidx.work.WorkerParameters
 import com.raku.smsrelay.RelayRuntime
+import com.raku.smsrelay.data.ForwardMessageDao
+import com.raku.smsrelay.data.ForwardMessageEntity
 import com.raku.smsrelay.data.ForwardStatus
 import com.raku.smsrelay.mail.MailSendResult
 import com.raku.smsrelay.mail.SmtpSettingsPolicy
@@ -29,6 +32,8 @@ class ForwardSmsWorker(
         val notice = NotificationCompat.Builder(applicationContext, channel)
             .setSmallIcon(R.drawable.ic_stat_sms)
             .setContentTitle(applicationContext.getString(R.string.relay_ux_status_sending))
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .build()
         // Only WorkManager's API 26–30 compatibility path uses this notification.
@@ -51,6 +56,12 @@ class ForwardSmsWorker(
         }
         if (message.status !in setOf(ForwardStatus.PENDING, ForwardStatus.RETRY)) return Result.success()
 
+        return forwardWithPrivacyCheck(dao, message) { deliver(runtime, dao, message) }
+    }
+
+    private suspend fun deliver(runtime: RelayRuntime, dao: ForwardMessageDao, message: ForwardMessageEntity): Result {
+        val messageId = message.id
+        val generation = message.generation
         val config = runtime.settingsRepository.current()
         if (config.credentialUnavailable && config.version == message.configVersion && config.enabled) {
             return Result.retry()
@@ -61,10 +72,6 @@ class ForwardSmsWorker(
         val result = when {
             config.version != message.configVersion || !config.enabled -> MailSendResult.Invalidated
             configurationError != null -> MailSendResult.PermanentFailure(configurationError)
-            !message.isTest && SensitiveSms.isSensitive(message.body) -> {
-                dao.finishAttempt(messageId, generation, ForwardStatus.FILTERED, "SENSITIVE")
-                return Result.success()
-            }
             else -> try {
                 withContext(Dispatchers.IO) {
                     runtime.smtpMailClient.send(config, message) {
@@ -106,4 +113,18 @@ class ForwardSmsWorker(
         const val KEY_GENERATION = "generation"
         private const val MAX_ATTEMPTS = 8
     }
+}
+
+internal suspend fun forwardWithPrivacyCheck(
+    dao: ForwardMessageDao,
+    message: ForwardMessageEntity,
+    deliver: suspend () -> Result,
+): Result {
+    if (message.isTest || !SensitiveSms.isSensitive(message.body)) return deliver()
+
+    // A message queued by an older app version can match the current policy.
+    if (dao.claim(message.id, message.generation) == 1) {
+        dao.finishAttempt(message.id, message.generation, ForwardStatus.FILTERED, "SENSITIVE")
+    }
+    return Result.success()
 }

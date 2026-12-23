@@ -3,7 +3,10 @@ package org.fossify.messages.activities
 import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.Intent
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
@@ -29,13 +32,11 @@ import org.fossify.commons.extensions.fadeIn
 import org.fossify.commons.extensions.formatDateOrTime
 import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
-import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.hideKeyboard
 import org.fossify.commons.extensions.internalStoragePath
 import org.fossify.commons.extensions.openNotificationSettings
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.extensions.underlineText
 import org.fossify.commons.extensions.updateSDCardPath
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
@@ -81,6 +82,13 @@ class MainActivity : SimpleActivity() {
     private var lastSearchedText = ""
     private var bus: EventBus? = null
     private var inboxPermissionSettingsOpened = false
+    private val observerHandler = Handler(Looper.getMainLooper())
+    private var telephonyObserver: ContentObserver? = null
+    private val refreshRunnable = Runnable {
+        if (!isDestroyed && !isFinishing && bus != null) {
+            getCachedConversations()
+        }
+    }
 
     private val binding by viewBinding(ActivityMainBinding::inflate)
 
@@ -97,7 +105,6 @@ class MainActivity : SimpleActivity() {
             checkAppIconColor()
         }
         baseConfig.appRunCount = baseConfig.appRunCount.coerceAtLeast(0) + 1
-        com.raku.smsrelay.RelayRuntime.startResident(this, fromBoot = false)
         setupOptionsMenu()
         refreshMenuItems()
 
@@ -114,6 +121,8 @@ class MainActivity : SimpleActivity() {
         if (inboxPermissionSettingsOpened && hasPermission(PERMISSION_READ_SMS)) {
             inboxPermissionSettingsOpened = false
             loadMessages()
+        } else if (bus != null && hasPermission(PERMISSION_READ_SMS)) {
+            scheduleTelephonyRefresh()
         }
         updateMenuColors()
         refreshMenuItems()
@@ -131,29 +140,23 @@ class MainActivity : SimpleActivity() {
         }
 
         updateTextColors(binding.mainCoordinator)
-        val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(this)
-        com.raku.smsrelay.ui.LiquidGlassFossifyTheme.applyEdgeToEdgeBars(this, palette)
-        binding.mainCoordinator.setBackgroundColor(palette.systemBackground)
-        binding.searchHolder.setBackgroundColor(palette.systemBackground)
-        com.raku.smsrelay.ui.LiquidGlassFossifyTheme.styleFloatingPillButton(
+        val palette = applyRelayBar(
+            appBar = binding.mainMenu,
+            toolbar = binding.mainMenu.requireToolbar(),
+            rootView = binding.mainCoordinator,
+        )
+        binding.searchHolder.setBackgroundColor(palette.surface)
+        com.raku.smsrelay.ui.RelayTheme.styleFloatingButton(
             binding.conversationsFab,
-            palette.systemBlue,
+            palette.primary,
+            sizeDp = 56f,
             elevationDp = 3f,
         )
-        binding.conversationsFab.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            palette.systemBlue,
-        )
-        binding.conversationsFab.shapeAppearanceModel = binding.conversationsFab.shapeAppearanceModel
-            .toBuilder()
-            .setAllCornerSizes(com.google.android.material.shape.RelativeCornerSize(0.5f))
-            .build()
-        binding.conversationsFab.imageTintList = android.content.res.ColorStateList.valueOf(
-            android.graphics.Color.WHITE,
-        )
-
-        val properPrimaryColor = palette.systemBlue
+        val properPrimaryColor = palette.primary
         binding.noConversationsPlaceholder2.setTextColor(properPrimaryColor)
-        binding.noConversationsPlaceholder2.underlineText()
+        binding.noConversationsPlaceholder.setTextColor(palette.onSurfaceVariant)
+        binding.searchPlaceholder.setTextColor(palette.label)
+        binding.searchPlaceholder2.setTextColor(palette.onSurfaceVariant)
         binding.conversationsFastscroller.updateColors(properPrimaryColor)
         binding.conversationsProgressBar.setIndicatorColor(properPrimaryColor)
         binding.conversationsProgressBar.trackColor = properPrimaryColor.adjustAlpha(LOWER_ALPHA)
@@ -166,6 +169,11 @@ class MainActivity : SimpleActivity() {
     }
 
     override fun onDestroy() {
+        observerHandler.removeCallbacks(refreshRunnable)
+        telephonyObserver?.let {
+            runCatching { contentResolver.unregisterContentObserver(it) }
+        }
+        telephonyObserver = null
         super.onDestroy()
         bus?.unregister(this)
     }
@@ -300,6 +308,7 @@ class MainActivity : SimpleActivity() {
 
     private fun initMessenger() {
         storeStateVariables()
+        registerTelephonyObserver()
         getCachedConversations()
         binding.noConversationsPlaceholder2.setText(R.string.start_conversation)
         binding.noConversationsPlaceholder2.setOnClickListener {
@@ -309,6 +318,25 @@ class MainActivity : SimpleActivity() {
         binding.conversationsFab.setOnClickListener {
             launchNewConversation()
         }
+    }
+
+    private fun registerTelephonyObserver() {
+        if (telephonyObserver != null || !hasPermission(PERMISSION_READ_SMS)) return
+        val observer = object : ContentObserver(observerHandler) {
+            override fun onChange(selfChange: Boolean) {
+                scheduleTelephonyRefresh()
+            }
+        }
+        telephonyObserver = observer
+        runCatching {
+            contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer)
+            contentResolver.registerContentObserver(Telephony.Mms.CONTENT_URI, true, observer)
+        }
+    }
+
+    private fun scheduleTelephonyRefresh() {
+        observerHandler.removeCallbacks(refreshRunnable)
+        observerHandler.postDelayed(refreshRunnable, 350L)
     }
 
     private fun getCachedConversations() {
@@ -341,10 +369,14 @@ class MainActivity : SimpleActivity() {
         ensureBackgroundThread {
             val privateContacts = MyContactsContentProvider.getSimpleContacts(this, privateCursor)
             val conversations = getConversations(privateContacts = privateContacts)
+            val conversationsByThread = conversations.associateBy { it.threadId }
+            val conversationsByPhone = HashMap<String, Conversation>()
+            conversations.forEach { conversationsByPhone.putIfAbsent(it.phoneNumber, it) }
+            val cachedThreadIds = cachedConversations.mapTo(HashSet()) { it.threadId }
+            val recycledThreadIds = messagesDB.getThreadIdsWithRecycledMessages().toHashSet()
 
             conversations.forEach { clonedConversation ->
-                val threadIds = cachedConversations.map { it.threadId }
-                if (!threadIds.contains(clonedConversation.threadId)) {
+                if (cachedThreadIds.add(clonedConversation.threadId)) {
                     conversationsDB.insertOrUpdate(clonedConversation)
                     cachedConversations.add(clonedConversation)
                 }
@@ -354,13 +386,12 @@ class MainActivity : SimpleActivity() {
                 val threadId = cachedConversation.threadId
 
                 val isTemporaryThread = cachedConversation.isScheduled
-                val isConversationDeleted = !conversations.map { it.threadId }.contains(threadId)
-                if (isConversationDeleted && !isTemporaryThread) {
+                val isConversationDeleted = threadId !in conversationsByThread
+                if (isConversationDeleted && !isTemporaryThread && threadId !in recycledThreadIds) {
                     conversationsDB.deleteThreadId(threadId)
                 }
 
-                val newConversation =
-                    conversations.find { it.phoneNumber == cachedConversation.phoneNumber }
+                val newConversation = conversationsByPhone[cachedConversation.phoneNumber]
                 if (isTemporaryThread && newConversation != null) {
                     // delete the original temporary thread and move any scheduled messages
                     // to the new thread
@@ -376,15 +407,15 @@ class MainActivity : SimpleActivity() {
             }
 
             cachedConversations.forEach { cachedConv ->
-                val conv = conversations.find {
-                    it.threadId == cachedConv.threadId && !Conversation.areContentsTheSame(
+                val conv = conversationsByThread[cachedConv.threadId]?.takeUnless {
+                    Conversation.areContentsTheSame(
                         old = cachedConv, new = it
-                    )
+                    ) && cachedConv.isArchived == it.isArchived
                 }
                 if (conv != null) {
                     // FIXME: Scheduled message date is being reset here. Conversations with
                     //  scheduled messages will have their original date.
-                    insertOrUpdateConversation(conv)
+                    insertOrUpdateConversation(conv, cachedConv)
                 }
             }
 
@@ -394,7 +425,7 @@ class MainActivity : SimpleActivity() {
             }
 
             if (!config.wasInitialMessagesPreloaded) {
-                conversations.map { it.threadId }.forEach { threadId ->
+                conversations.take(150).map { it.threadId }.forEach { threadId ->
                     val messages = getMessages(threadId, includeScheduledMessages = false)
                     messages.chunked(30).forEach { currentMessages ->
                         messagesDB.insertMessages(*currentMessages.toTypedArray())

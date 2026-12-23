@@ -22,7 +22,9 @@ class SmsSender(val app: Application) {
     // This should be called from a RequestWriter queue thread
     fun sendMessage(
         subId: Int, destination: String, body: String, serviceCenter: String?,
-        requireDeliveryReport: Boolean, messageUri: Uri
+        requireDeliveryReport: Boolean, messageUri: Uri,
+        allDeliveryParts: Boolean = false,
+        beforeSubmit: ((String, Int) -> Unit)? = null,
     ) {
         var dest = destination
         if (body.isEmpty()) {
@@ -44,7 +46,7 @@ class SmsSender(val app: Application) {
         }
         // Actually send the sms
         sendInternal(
-            subId, dest, messages, serviceCenter, requireDeliveryReport, messageUri
+            subId, dest, messages, serviceCenter, requireDeliveryReport, messageUri, allDeliveryParts, beforeSubmit
         )
     }
 
@@ -52,13 +54,14 @@ class SmsSender(val app: Application) {
     private fun sendInternal(
         subId: Int, dest: String,
         messages: ArrayList<String>, serviceCenter: String?,
-        requireDeliveryReport: Boolean, messageUri: Uri
+        requireDeliveryReport: Boolean, messageUri: Uri,
+        allDeliveryParts: Boolean = false,
+        beforeSubmit: ((String, Int) -> Unit)? = null,
     ) {
         val smsManager = getSmsManager(subId)
         val messageCount = messages.size
         val messageId = checkNotNull(messageUri.lastPathSegment?.toLongOrNull())
         val token = UUID.randomUUID().toString()
-        SmsSendReceipts.begin(app, messageId, token, messageCount)
         val deliveryIntents = ArrayList<PendingIntent?>(messageCount)
         val sentIntents = ArrayList<PendingIntent>(messageCount)
 
@@ -70,12 +73,12 @@ class SmsSender(val app: Application) {
         for (i in 0 until messageCount) {
             // Make pending intents different for each message part
             val partId = if (messageCount <= 1) 0 else i + 1
-            if (requireDeliveryReport && i == messageCount - 1) {
+            if (requireDeliveryReport && (allDeliveryParts || i == messageCount - 1)) {
                 deliveryIntents.add(
                     PendingIntent.getBroadcast(
                         app,
                         partId,
-                        getDeliveredStatusIntent(messageUri, subId, token),
+                        getDeliveredStatusIntent(messageUri, subId, token, i),
                         flags
                     )
                 )
@@ -90,6 +93,11 @@ class SmsSender(val app: Application) {
                     flags
                 )
             )
+        }
+        if (beforeSubmit == null) {
+            SmsSendReceipts.begin(app, messageId, token, messageCount)
+        } else {
+            beforeSubmit(token, messageCount)
         }
         try {
             if (sendMultipartSmsAsSeparateMessages) {
@@ -121,10 +129,11 @@ class SmsSender(val app: Application) {
         return intent
     }
 
-    private fun getDeliveredStatusIntent(requestUri: Uri, subId: Int, token: String): Intent {
+    private fun getDeliveredStatusIntent(requestUri: Uri, subId: Int, token: String, part: Int): Intent {
         val intent = Intent("${SendStatusReceiver.SMS_DELIVERED_ACTION}.$token", requestUri, app, SmsStatusDeliveredReceiver::class.java)
         intent.putExtra(SendStatusReceiver.EXTRA_SUB_ID, subId)
         intent.putExtra(SendStatusReceiver.EXTRA_SEND_TOKEN, token)
+        intent.putExtra(SendStatusReceiver.EXTRA_SEND_PART, part)
         return intent
     }
 

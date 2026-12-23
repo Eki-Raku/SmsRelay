@@ -5,24 +5,29 @@ import android.content.ContentValues
 import android.provider.Telephony
 import androidx.core.content.contentValuesOf
 import com.google.gson.annotations.SerializedName
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SmsBackup(
     @SerializedName("sub_id")
-    val subscriptionId: Long,
+    @JsonNames("sub_id")
+    val subscriptionId: Long = -1,
     @SerializedName("address")
     val address: String,
     @SerializedName("body")
-    val body: String?,
+    val body: String? = null,
     @SerializedName("date")
     val date: Long,
     @SerializedName("date_sent")
+    @JsonNames("date_sent")
     val dateSent: Long,
     @SerializedName("locked")
     val locked: Int,
     @SerializedName("protocol")
-    val protocol: String?,
+    val protocol: String? = null,
     @SerializedName("read")
     val read: Int,
     @SerializedName("status")
@@ -30,7 +35,8 @@ data class SmsBackup(
     @SerializedName("type")
     val type: Int,
     @SerializedName("service_center")
-    val serviceCenter: String?,
+    @JsonNames("service_center")
+    val serviceCenter: String? = null,
 
     override val backupType: BackupType = BackupType.SMS,
 ) : MessagesBackup() {

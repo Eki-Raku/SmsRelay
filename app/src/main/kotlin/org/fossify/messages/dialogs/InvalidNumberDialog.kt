@@ -1,8 +1,8 @@
 package org.fossify.messages.dialogs
 
+import com.raku.smsrelay.ui.RelayTokens
+import com.raku.smsrelay.ui.RelayUi
 import org.fossify.commons.activities.BaseSimpleActivity
-import org.fossify.commons.extensions.getAlertDialogBuilder
-import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.messages.databinding.DialogInvalidNumberBinding
 
 class InvalidNumberDialog(val activity: BaseSimpleActivity, val text: String) {
@@ -11,10 +11,11 @@ class InvalidNumberDialog(val activity: BaseSimpleActivity, val text: String) {
             dialogInvalidNumberDesc.text = text
         }
 
-        activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok) { _, _ -> }
-            .apply {
-                activity.setupDialogStuff(binding.root, this)
-            }
+        RelayUi.showCustomDialog(
+            context = activity,
+            palette = RelayTokens.palette(activity),
+            customView = binding.root,
+            positiveLabel = activity.getString(org.fossify.commons.R.string.ok),
+        )
     }
 }

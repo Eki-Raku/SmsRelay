@@ -49,6 +49,12 @@ class ArchivedConversationsActivity : SimpleActivity() {
     override fun onResume() {
         super.onResume()
         setupTopAppBar(binding.archiveAppbar, NavigationIcon.Arrow)
+        val palette = applyRelayBar(
+            appBar = binding.archiveAppbar,
+            toolbar = binding.archiveToolbar,
+            rootView = binding.archiveCoordinator,
+        )
+        binding.noConversationsPlaceholder.setTextColor(palette.onSurfaceVariant)
         loadArchivedConversations()
     }
 

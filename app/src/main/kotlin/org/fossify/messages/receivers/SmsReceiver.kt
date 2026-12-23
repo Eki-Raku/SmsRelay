@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import com.raku.smsrelay.RelayRuntime
+import com.raku.smsrelay.receiver.SmsIntakeCoordinator
 import com.raku.smsrelay.receiver.SmsParser
 import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.helpers.SimpleContactsHelper
@@ -12,12 +13,10 @@ import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.PhoneNumber
 import org.fossify.commons.models.SimpleContact
 import org.fossify.messages.extensions.SmsInsertResult
-import org.fossify.messages.extensions.getConversations
 import org.fossify.messages.extensions.getNameFromAddress
 import org.fossify.messages.extensions.getNotificationBitmap
 import org.fossify.messages.extensions.getThreadId
 import org.fossify.messages.extensions.insertNewSMS
-import org.fossify.messages.extensions.insertOrUpdateConversation
 import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.extensions.shouldUnarchive
 import org.fossify.messages.extensions.showReceivedMessageNotification
@@ -96,10 +95,6 @@ class SmsReceiver : BroadcastReceiver() {
         onLocalInsert(insertion is SmsInsertResult.Saved)
         val newMessageId = (insertion as? SmsInsertResult.Saved)?.id ?: return
 
-        context.getConversations(threadId).firstOrNull()?.let { conv ->
-            runCatching { context.insertOrUpdateConversation(conv) }
-        }
-
         // Contacts permission can be revoked independently of the SMS role.
         val photoUri = try {
             SimpleContactsHelper(context).getPhotoUriFromPhoneNumber(address)
@@ -114,6 +109,16 @@ class SmsReceiver : BroadcastReceiver() {
         } catch (_: SecurityException) {
             address
         }
+
+        SmsIntakeCoordinator.upsertDeliveredConversation(
+            context = context,
+            threadId = threadId,
+            address = address,
+            body = body,
+            dateMillis = date,
+            senderName = senderName,
+            photoUri = photoUri,
+        )
 
         val participant = SimpleContact(
             rawId = 0,

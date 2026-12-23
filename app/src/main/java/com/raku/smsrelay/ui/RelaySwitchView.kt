@@ -4,14 +4,12 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
@@ -22,29 +20,28 @@ import androidx.core.graphics.ColorUtils
 import kotlin.math.abs
 
 /**
- * iOS 26 Liquid Glass Switch:
- * - Track: 64 x 28 dp (wrapped in 64 x 48 dp touch target)
- * - Knob: 38 x 24 dp, expands to 1.35x and widens to 42 dp as a transparent
- *   refractive glass lens during press/drag, then springs back on release.
+ * Material 3 Switch (52x32dp track inside a 48dp+ accessible touch target).
+ * Uses cool blue M3 surface/primary colors, crisp 2dp unchecked outline, dynamic thumb sizing
+ * (16dp off / 24dp on / 28dp pressed), and a 40dp circular state-layer halo with zero bounce.
  */
-class LiquidSwitchView @JvmOverloads constructor(
+class RelaySwitchView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
 ) : View(context, attrs, defStyleAttr), Checkable {
 
     fun interface OnCheckedChangeListener {
-        fun onCheckedChanged(buttonView: LiquidSwitchView, isChecked: Boolean)
+        fun onCheckedChanged(buttonView: RelaySwitchView, isChecked: Boolean)
     }
 
-    private var palette = LiquidGlassTokens.palette(context)
+    private var palette = RelayTokens.palette(context)
     private var checked = false
     private var listener: OnCheckedChangeListener? = null
 
     private var thumbProgress = 0f
-    private var lensProgress = 0f
+    private var pressProgress = 0f
     private var thumbAnimator: ValueAnimator? = null
-    private var lensAnimator: ValueAnimator? = null
+    private var pressAnimator: ValueAnimator? = null
 
     private var downX = 0f
     private var downY = 0f
@@ -52,17 +49,17 @@ class LiquidSwitchView @JvmOverloads constructor(
     private var dragging = false
     private var cancelledTouch = false
     private var crossedMidpointOnDrag = false
+    private var velocityTracker: VelocityTracker? = null
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val trackInnerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val knobShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val knobSolidPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val knobGlassFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val knobGlassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val trackBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val stateLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val trackRect = RectF()
-    private val knobRect = RectF()
 
     init {
         isClickable = true
@@ -70,7 +67,7 @@ class LiquidSwitchView @JvmOverloads constructor(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
-    fun applyPalette(newPalette: LiquidGlassPalette) {
+    fun applyPalette(newPalette: RelayPalette) {
         palette = newPalette
         invalidate()
     }
@@ -89,7 +86,7 @@ class LiquidSwitchView @JvmOverloads constructor(
         val changed = this.checked != checked
         this.checked = checked
         val target = if (checked) 1f else 0f
-        if (animate && isAttachedToWindow && !LiquidGlassMotion.isReduceMotionEnabled(context)) {
+        if (animate && isAttachedToWindow && !RelayMotion.isReduceMotionEnabled(context)) {
             animateThumbTo(target)
         } else {
             thumbAnimator?.cancel()
@@ -128,17 +125,21 @@ class LiquidSwitchView @JvmOverloads constructor(
                 dragging = false
                 cancelledTouch = false
                 crossedMidpointOnDrag = thumbProgress >= HALF
-                animateLensTo(1f, LENS_EXPAND_DURATION_MS)
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain()?.apply { addMovement(event) }
+                animatePressTo(1f, PRESS_IN_DURATION_MS)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (cancelledTouch) return false
+                velocityTracker?.addMovement(event)
                 val dx = event.x - downX
                 val dy = event.y - downY
                 if (!dragging && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
                     cancelledTouch = true
                     parent?.requestDisallowInterceptTouchEvent(false)
-                    animateLensTo(0f, LiquidGlassMotion.settlingDurationMs(LiquidGlassMotion.SPRING_SWITCH_SEC))
+                    recycleVelocity()
+                    animatePressTo(0f, PRESS_OUT_DURATION_MS)
                     animateThumbTo(if (checked) 1f else 0f)
                     return false
                 }
@@ -164,13 +165,24 @@ class LiquidSwitchView @JvmOverloads constructor(
                 val wasDragging = dragging
                 dragging = false
                 parent?.requestDisallowInterceptTouchEvent(false)
-                animateLensTo(0f, LiquidGlassMotion.settlingDurationMs(LiquidGlassMotion.SPRING_SWITCH_SEC))
+                velocityTracker?.addMovement(event)
+                velocityTracker?.computeCurrentVelocity(1)
+                val vxPerMs = (velocityTracker?.xVelocity ?: 0f) / resources.displayMetrics.density
+                recycleVelocity()
+
+                animatePressTo(0f, PRESS_OUT_DURATION_MS)
                 if (cancelledTouch) {
                     cancelledTouch = false
                     animateThumbTo(if (checked) 1f else 0f)
                     return true
                 }
-                val finalState = if (wasDragging) thumbProgress >= HALF else !checked
+                val dir = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
+                val effectiveVelocity = vxPerMs * dir
+                val finalState = when {
+                    wasDragging && abs(effectiveVelocity) >= FLICK_SPEED_DP_PER_MS -> effectiveVelocity > 0f
+                    wasDragging -> thumbProgress >= HALF
+                    else -> !checked
+                }
                 performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 setChecked(finalState, animate = true, notify = true)
                 return true
@@ -178,13 +190,19 @@ class LiquidSwitchView @JvmOverloads constructor(
             MotionEvent.ACTION_CANCEL -> {
                 dragging = false
                 cancelledTouch = false
+                recycleVelocity()
                 parent?.requestDisallowInterceptTouchEvent(false)
-                animateLensTo(0f, LiquidGlassMotion.settlingDurationMs(LiquidGlassMotion.SPRING_SWITCH_SEC))
+                animatePressTo(0f, PRESS_OUT_DURATION_MS)
                 animateThumbTo(if (checked) 1f else 0f)
                 return true
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun recycleVelocity() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     override fun performClick(): Boolean {
@@ -201,8 +219,8 @@ class LiquidSwitchView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val trackW = context.dpF(TRACK_WIDTH_DP)
-        val trackH = context.dpF(TRACK_HEIGHT_DP)
+        val trackW = context.dpF(RelayTokens.SWITCH_WIDTH_DP)
+        val trackH = context.dpF(RelayTokens.SWITCH_HEIGHT_DP)
         val trackRightMargin = context.dpF(TRACK_RIGHT_MARGIN_DP)
         val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
         val trackLeft = if (isRtl) {
@@ -214,89 +232,71 @@ class LiquidSwitchView @JvmOverloads constructor(
         val trackRadius = trackH / 2f
         trackRect.set(trackLeft, trackTop, trackLeft + trackW, trackTop + trackH)
 
-        val colorBlend = ((thumbProgress - COLOR_THRESHOLD_LOW) / COLOR_THRESHOLD_SPAN).coerceIn(0f, 1f)
-        val trackColor = ColorUtils.blendARGB(palette.systemFill, palette.systemGreen, colorBlend)
-        trackPaint.color = if (isEnabled) trackColor else ColorUtils.setAlphaComponent(trackColor, DISABLED_ALPHA)
+        val p = thumbProgress.coerceIn(0f, 1f)
+        val enabledTrackColor = ColorUtils.blendARGB(palette.surfaceContainerHighest, palette.primary, p)
+        trackPaint.color = if (isEnabled) {
+            enabledTrackColor
+        } else {
+            ColorUtils.blendARGB(
+                ColorUtils.setAlphaComponent(palette.surfaceContainerHighest, DISABLED_TRACK_ALPHA),
+                palette.disabledContainer,
+                p,
+            )
+        }
         canvas.drawRoundRect(trackRect, trackRadius, trackRadius, trackPaint)
 
-        trackInnerShadowPaint.style = Paint.Style.STROKE
-        trackInnerShadowPaint.strokeWidth = context.dpF(INNER_STROKE_DP)
-        trackInnerShadowPaint.color = TRACK_RIM_SHADOW_COLOR
-        canvas.drawRoundRect(trackRect, trackRadius, trackRadius, trackInnerShadowPaint)
-
-        val baseKnobW = context.dpF(KNOB_WIDTH_DP)
-        val baseKnobH = context.dpF(KNOB_HEIGHT_DP)
-        val insetPx = context.dpF(KNOB_INSET_DP)
-        val extraStretch = context.dpF(KNOB_STRETCH_DP) * lensProgress
-        val lensScale = 1f + (LENS_MAX_SCALE - 1f) * lensProgress
-        val knobW = (baseKnobW + extraStretch) * lensScale
-        val knobH = baseKnobH * lensScale
-
-        val travelPx = context.dpF(TRAVEL_DP)
-        val visualProgress = if (isRtl) 1f - thumbProgress else thumbProgress
-        val restCenterX = trackLeft + insetPx + baseKnobW / 2f + travelPx * visualProgress
-        val centerY = trackTop + trackH / 2f
-        knobRect.set(
-            restCenterX - knobW / 2f,
-            centerY - knobH / 2f,
-            restCenterX + knobW / 2f,
-            centerY + knobH / 2f,
-        )
-        val knobRadius = knobH / 2f
-
-        knobShadowPaint.color = Color.TRANSPARENT
-        knobShadowPaint.setShadowLayer(
-            context.dpF(KNOB_SHADOW_BLUR_DP),
-            0f,
-            context.dpF(KNOB_SHADOW_Y_DP),
-            KNOB_SHADOW_COLOR,
-        )
-        canvas.drawRoundRect(knobRect, knobRadius, knobRadius, knobShadowPaint)
-
-        val solidAlpha = ((1f - lensProgress * LENS_SOLID_FADE) * ALPHA_MAX).toInt().coerceIn(0, ALPHA_MAX)
-        knobSolidPaint.color = ColorUtils.setAlphaComponent(Color.WHITE, solidAlpha)
-        canvas.drawRoundRect(knobRect, knobRadius, knobRadius, knobSolidPaint)
-
-        if (lensProgress > LENS_VISIBILITY_EPSILON) {
-            drawGlassLens(canvas, knobRadius)
+        // M3 outline stroke fades out as switch transitions to checked
+        val borderAlpha = ((1f - p) * (if (isEnabled) ALPHA_MAX else DISABLED_BORDER_ALPHA)).toInt()
+        if (borderAlpha > 0) {
+            val strokePx = context.dpF(TRACK_BORDER_DP)
+            val inset = strokePx / 2f
+            trackBorderPaint.strokeWidth = strokePx
+            trackBorderPaint.color = ColorUtils.setAlphaComponent(palette.outline, borderAlpha)
+            canvas.drawRoundRect(
+                trackRect.left + inset,
+                trackRect.top + inset,
+                trackRect.right - inset,
+                trackRect.bottom - inset,
+                trackRadius - inset,
+                trackRadius - inset,
+                trackBorderPaint,
+            )
         }
-    }
 
-    private fun drawGlassLens(canvas: Canvas, knobRadius: Float) {
-        val alphaTop = (GLASS_TOP_ALPHA * lensProgress).toInt().coerceIn(0, ALPHA_MAX)
-        val alphaMid = (GLASS_MID_ALPHA * lensProgress).toInt().coerceIn(0, ALPHA_MAX)
-        val alphaBottom = (GLASS_BOTTOM_ALPHA * lensProgress).toInt().coerceIn(0, ALPHA_MAX)
-        knobGlassFillPaint.shader = LinearGradient(
-            knobRect.left,
-            knobRect.top,
-            knobRect.left,
-            knobRect.bottom,
-            intArrayOf(
-                ColorUtils.setAlphaComponent(Color.WHITE, alphaTop),
-                ColorUtils.setAlphaComponent(Color.WHITE, alphaMid),
-                ColorUtils.setAlphaComponent(Color.WHITE, alphaBottom),
-            ),
-            floatArrayOf(0f, HALF, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRoundRect(knobRect, knobRadius, knobRadius, knobGlassFillPaint)
+        // Thumb center & M3 dynamic sizing (16dp off -> 24dp on -> 28dp pressed)
+        val visualProgress = if (isRtl) 1f - p else p
+        val startCx = trackLeft + trackH / 2f
+        val endCx = trackLeft + trackW - trackH / 2f
+        val thumbCx = startCx + (endCx - startCx) * visualProgress
+        val thumbCy = trackTop + trackH / 2f
 
-        knobGlassRimPaint.style = Paint.Style.STROKE
-        knobGlassRimPaint.strokeWidth = context.dpF(GLASS_RIM_DP)
-        knobGlassRimPaint.color = ColorUtils.setAlphaComponent(
-            Color.WHITE,
-            (GLASS_RIM_ALPHA * lensProgress).toInt().coerceIn(0, ALPHA_MAX),
-        )
-        canvas.drawRoundRect(knobRect, knobRadius, knobRadius, knobGlassRimPaint)
+        val baseDiameterDp = THUMB_UNCHECKED_DP + (THUMB_CHECKED_DP - THUMB_UNCHECKED_DP) * p
+        val diameterDp = baseDiameterDp + (THUMB_PRESSED_DP - baseDiameterDp) * pressProgress
+        val thumbRadius = context.dpF(diameterDp) / 2f
+
+        // M3 circular state layer halo (40dp) on press
+        if (pressProgress > HALO_EPSILON && isEnabled) {
+            val haloBase = if (p >= HALF) palette.primary else palette.label
+            val haloAlpha = (HALO_MAX_ALPHA * pressProgress).toInt().coerceIn(0, ALPHA_MAX)
+            stateLayerPaint.color = ColorUtils.setAlphaComponent(haloBase, haloAlpha)
+            val haloRadius = context.dpF(RelayTokens.STATE_LAYER_SIZE_DP) / 2f
+            canvas.drawCircle(thumbCx, thumbCy, haloRadius, stateLayerPaint)
+        }
+
+        val enabledThumbColor = ColorUtils.blendARGB(palette.outline, palette.onPrimary, p)
+        val disabledThumbColor = ColorUtils.blendARGB(palette.disabledContent, palette.surfaceContainerLowest, p)
+        thumbPaint.color = if (isEnabled) enabledThumbColor else disabledThumbColor
+        canvas.drawCircle(thumbCx, thumbCy, thumbRadius, thumbPaint)
     }
 
     override fun onDetachedFromWindow() {
         thumbAnimator?.cancel()
-        lensAnimator?.cancel()
+        pressAnimator?.cancel()
         thumbAnimator = null
-        lensAnimator = null
+        pressAnimator = null
+        recycleVelocity()
         thumbProgress = if (checked) 1f else 0f
-        lensProgress = 0f
+        pressProgress = 0f
         dragging = false
         isPressed = false
         super.onDetachedFromWindow()
@@ -304,14 +304,14 @@ class LiquidSwitchView @JvmOverloads constructor(
 
     private fun animateThumbTo(target: Float) {
         thumbAnimator?.cancel()
-        if (LiquidGlassMotion.isReduceMotionEnabled(context)) {
+        if (RelayMotion.isReduceMotionEnabled(context)) {
             thumbProgress = target
             invalidate()
             return
         }
         thumbAnimator = ValueAnimator.ofFloat(thumbProgress, target).apply {
-            duration = LiquidGlassMotion.settlingDurationMs(LiquidGlassMotion.SPRING_SWITCH_SEC)
-            interpolator = LiquidGlassMotion.switchReleaseSpring
+            duration = RelayMotion.SHORT_4_MS
+            interpolator = RelayMotion.emphasizedDecelerate
             addUpdateListener {
                 thumbProgress = it.animatedValue as Float
                 invalidate()
@@ -320,22 +320,22 @@ class LiquidSwitchView @JvmOverloads constructor(
         }
     }
 
-    private fun animateLensTo(target: Float, durationMs: Long) {
-        lensAnimator?.cancel()
-        if (LiquidGlassMotion.isReduceMotionEnabled(context)) {
-            lensProgress = 0f
+    private fun animatePressTo(target: Float, durationMs: Long) {
+        pressAnimator?.cancel()
+        if (RelayMotion.isReduceMotionEnabled(context)) {
+            pressProgress = 0f
             invalidate()
             return
         }
-        lensAnimator = ValueAnimator.ofFloat(lensProgress, target).apply {
+        pressAnimator = ValueAnimator.ofFloat(pressProgress, target).apply {
             duration = durationMs
             interpolator = if (target > HALF) {
-                LiquidGlassMotion.pressEase
+                RelayMotion.standardDecelerate
             } else {
-                LiquidGlassMotion.switchReleaseSpring
+                RelayMotion.standardAccelerate
             }
             addUpdateListener {
-                lensProgress = it.animatedValue as Float
+                pressProgress = it.animatedValue as Float
                 invalidate()
             }
             start()
@@ -343,36 +343,24 @@ class LiquidSwitchView @JvmOverloads constructor(
     }
 
     companion object {
-        private const val TRACK_WIDTH_DP = 64f
-        private const val TRACK_HEIGHT_DP = 28f
-        private const val KNOB_WIDTH_DP = 38f
-        private const val KNOB_HEIGHT_DP = 24f
-        private const val KNOB_INSET_DP = 2f
-        private const val TRAVEL_DP = TRACK_WIDTH_DP - KNOB_INSET_DP * 2f - KNOB_WIDTH_DP
-        private const val KNOB_STRETCH_DP = 4f
-        private const val LENS_MAX_SCALE = 1.35f
-
-        private const val VIEW_WIDTH_DP = 82f
+        // M3 Switch specification: 52x32dp track, 16/24/28dp thumb, 40dp halo, >=48dp touch box
+        private const val VIEW_WIDTH_DP = 64f
         private const val VIEW_HEIGHT_DP = 48f
-        private const val TRACK_RIGHT_MARGIN_DP = 9f
+        private const val TRACK_RIGHT_MARGIN_DP = 4f
+        private const val TRACK_BORDER_DP = 2f
+        private const val THUMB_UNCHECKED_DP = 16f
+        private const val THUMB_CHECKED_DP = 24f
+        private const val THUMB_PRESSED_DP = 28f
+        private const val TRAVEL_DP = RelayTokens.SWITCH_WIDTH_DP - RelayTokens.SWITCH_HEIGHT_DP
 
-        private const val LENS_EXPAND_DURATION_MS = 140L
+        private const val FLICK_SPEED_DP_PER_MS = 0.11f
+        private const val PRESS_IN_DURATION_MS = 100L
+        private const val PRESS_OUT_DURATION_MS = 150L
         private const val HALF = 0.5f
-        private const val COLOR_THRESHOLD_LOW = 0.35f
-        private const val COLOR_THRESHOLD_SPAN = 0.30f
-        private const val DISABLED_ALPHA = 102
         private const val ALPHA_MAX = 255
-        private const val TRACK_RIM_SHADOW_COLOR = 0x14000000
-        private const val KNOB_SHADOW_COLOR = 0x26000000
-        private const val KNOB_SHADOW_BLUR_DP = 4f
-        private const val KNOB_SHADOW_Y_DP = 1.5f
-        private const val INNER_STROKE_DP = 0.75f
-        private const val GLASS_RIM_DP = 1.2f
-        private const val LENS_SOLID_FADE = 0.88f
-        private const val LENS_VISIBILITY_EPSILON = 0.01f
-        private const val GLASS_TOP_ALPHA = 165
-        private const val GLASS_MID_ALPHA = 45
-        private const val GLASS_BOTTOM_ALPHA = 115
-        private const val GLASS_RIM_ALPHA = 225
+        private const val DISABLED_TRACK_ALPHA = 128
+        private const val DISABLED_BORDER_ALPHA = 97
+        private const val HALO_MAX_ALPHA = 32
+        private const val HALO_EPSILON = 0.01f
     }
 }

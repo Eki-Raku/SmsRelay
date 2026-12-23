@@ -10,6 +10,28 @@ import org.junit.Test
 
 class SmtpSettingsPolicyTest {
     @Test
+    fun selfDeliveryUsesTheReceivingMailboxAndDoesNotMigrateExistingAccountsSilently() {
+        val old = SmtpSettings(true, "old@qq.com", "new@qq.com", true)
+        assertFalse(SmtpSettingsPolicy.useSelfDelivery(old))
+        assertTrue(SmtpSettingsPolicy.useSelfDelivery(SmtpSettings(false, "", "", false)))
+        val sender = SmtpSettingsPolicy.senderForDelivery(true, old.senderEmail, old.recipientEmail)
+        assertEquals("new@qq.com", sender)
+        assertTrue(SmtpSettingsPolicy.hasUnsavedTestSettings(old, true, sender, old.recipientEmail, ""))
+        assertTrue(SmtpSettingsPolicy.useSelfDelivery(old.copy(senderEmail = sender)))
+        assertEquals("old@qq.com", SmtpSettingsPolicy.senderForDelivery(false, old.senderEmail, old.recipientEmail))
+        assertNull(SmtpSettingsPolicy.configurationError(config(senderEmail = sender, recipientEmail = sender)))
+    }
+
+    @Test
+    fun storedAuthorizationCodeBelongsOnlyToItsQqSender() {
+        val saved = SmtpSettings(true, "old@qq.com", "new@qq.com", true)
+        assertTrue(SmtpSettingsPolicy.canReuseCode(saved, " OLD@QQ.COM "))
+        assertFalse(SmtpSettingsPolicy.canReuseCode(saved, "new@qq.com"))
+        assertFalse(SmtpSettingsPolicy.canReuseCode(saved, ""))
+        assertFalse(SmtpSettingsPolicy.canReuseCode(saved.copy(hasAuthorizationCode = false), saved.senderEmail))
+    }
+
+    @Test
     fun blankAuthorizationCodeMeansPreserveExistingValue() {
         assertNull(SmtpSettingsPolicy.authorizationCodeUpdate("   "))
         assertEquals("authorization-code", SmtpSettingsPolicy.authorizationCodeUpdate(" authorization-code "))
@@ -38,7 +60,7 @@ class SmtpSettingsPolicyTest {
 
     @Test
     fun testEmailRequiresSavingPendingChanges() {
-        val saved = SmtpSettings(true, "sender@qq.com", "recipient@example.com", true, true, true)
+        val saved = SmtpSettings(true, "sender@qq.com", "recipient@example.com", true)
         fun unsaved(
             enabled: Boolean = saved.enabled,
             sender: String = saved.senderEmail,
@@ -57,7 +79,7 @@ class SmtpSettingsPolicyTest {
 
     @Test
     fun invalidNonemptyInputOnBlankFormStillCountsAsAnUnsavedEdit() {
-        val blank = SmtpSettings(false, "", "", false, true, true)
+        val blank = SmtpSettings(false, "", "", false)
         fun edited(sender: String = "", recipient: String = "") =
             SmtpSettingsPolicy.hasUnsavedTestSettings(blank, false, sender, recipient, "")
         assertTrue(edited(sender = "not-valid"))

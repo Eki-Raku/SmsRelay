@@ -125,4 +125,9 @@
     <string name="sms_error_limit_exceeded">訊息發送失敗：已達傳送上限</string>
     <string name="sms_error_bluetooth">訊息發送失敗：藍牙錯誤</string>
     <string name="sms_error_fixed_dialing">訊息未送出：被固定的撥號阻擋</string>
+    <string name="export_cached_messages_unavailable">沒有可匯出的訊息。系統簡訊資料庫中找不到 %1$d 則快取訊息。</string>
+    <string name="export_messages_with_omissions">備份已儲存，%1$d 則僅在快取中可見的訊息未匯出。</string>
+    <string name="export_incomplete_document">匯出失敗，無法刪除或清空未完成的備份。</string>
+    <string name="delete_recycled_selection_confirmation">要永久刪除所選對話中已移至資源回收筒的訊息嗎？</string>
+    <string name="restore_recycled_selection_confirmation">要還原所選對話中已移至資源回收筒的訊息嗎？</string>
 </resources>

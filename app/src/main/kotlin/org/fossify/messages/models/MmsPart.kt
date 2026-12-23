@@ -4,34 +4,47 @@ import android.content.ContentValues
 import android.provider.Telephony
 import androidx.core.content.contentValuesOf
 import com.google.gson.annotations.SerializedName
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class MmsPart(
     @SerializedName("cd")
-    val contentDisposition: String?,
+    @JsonNames("cd")
+    val contentDisposition: String? = null,
     @SerializedName("chset")
-    val charset: String?,
+    @JsonNames("chset")
+    val charset: String? = null,
     @SerializedName("cid")
-    val contentId: String?,
+    @JsonNames("cid")
+    val contentId: String? = null,
     @SerializedName("cl")
-    val contentLocation: String?,
+    @JsonNames("cl")
+    val contentLocation: String? = null,
     @SerializedName("ct")
+    @JsonNames("ct")
     val contentType: String,
     @SerializedName("ctt_s")
-    val ctStart: String?,
+    @JsonNames("ctt_s")
+    val ctStart: String? = null,
     @SerializedName("ctt_t")
-    val ctType: String?,
+    @JsonNames("ctt_t")
+    val ctType: String? = null,
     @SerializedName("fn")
-    val filename: String?,
+    @JsonNames("fn")
+    val filename: String? = null,
     @SerializedName("name")
-    val name: String?,
+    val name: String? = null,
     @SerializedName("seq")
+    @JsonNames("seq")
     val sequenceOrder: Int,
     @SerializedName("text")
-    val text: String?,
+    val text: String? = null,
     @SerializedName("data")
-    val data: String?,
+    val data: String? = null,
+    val dataEncoding: String? = null,
 ) {
 
     fun toContentValues(): ContentValues {
@@ -50,7 +63,8 @@ data class MmsPart(
         )
     }
 
-    fun isNonText(): Boolean {
-        return !(text != null || contentType.lowercase().startsWith("text") || contentType.lowercase() == "application/smil")
+    fun storesInlineText(): Boolean = when (contentType.lowercase()) {
+        "text/plain", "text/html", "application/smil" -> true
+        else -> false
     }
 }

@@ -187,4 +187,7 @@
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
+    <string name="export_cached_messages_unavailable">No messages could be exported. %1$d cached messages are unavailable in the system message store.</string>
+    <string name="export_messages_with_omissions">Backup saved. %1$d cached messages could not be exported.</string>
+    <string name="export_incomplete_document">Export failed. The incomplete backup could not be removed or emptied.</string>
 </resources>

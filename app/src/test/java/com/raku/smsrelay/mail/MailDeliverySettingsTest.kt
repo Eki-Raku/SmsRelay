@@ -39,7 +39,5 @@ class MailDeliverySettingsTest {
         senderEmail = "sender@qq.com",
         recipientEmail = "recipient@example.com",
         hasAuthorizationCode = true,
-        autoStartEnabled = true,
-        backgroundResidentEnabled = true,
     )
 }

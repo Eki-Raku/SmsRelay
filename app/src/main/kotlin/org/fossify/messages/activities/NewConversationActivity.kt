@@ -15,7 +15,6 @@ import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getColorStateList
 import org.fossify.commons.extensions.getContrastColor
 import org.fossify.commons.extensions.getMyContactsCursor
-import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.hideKeyboard
@@ -23,7 +22,6 @@ import org.fossify.commons.extensions.maybeShowNumberPickerDialog
 import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.extensions.onTextChangeListener
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.extensions.underlineText
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.value
 import org.fossify.commons.extensions.viewBinding
@@ -44,6 +42,7 @@ import org.fossify.messages.helpers.THREAD_ATTACHMENT_URI
 import org.fossify.messages.helpers.THREAD_ATTACHMENT_URIS
 import org.fossify.messages.helpers.THREAD_ID
 import org.fossify.messages.helpers.THREAD_NUMBER
+import org.fossify.messages.helpers.THREAD_RECIPIENTS_SELECTED
 import org.fossify.messages.helpers.THREAD_TEXT
 import org.fossify.messages.helpers.THREAD_TITLE
 import org.fossify.messages.messaging.isShortCodeWithLetters
@@ -80,9 +79,21 @@ class NewConversationActivity : SimpleActivity() {
     override fun onResume() {
         super.onResume()
         setupTopAppBar(binding.newConversationAppbar, NavigationIcon.Arrow)
-        binding.noContactsPlaceholder2.setTextColor(getProperPrimaryColor())
-        binding.noContactsPlaceholder2.underlineText()
-        binding.suggestionsLabel.setTextColor(getProperPrimaryColor())
+        val palette = applyRelayBar(
+            appBar = binding.newConversationAppbar,
+            toolbar = binding.newConversationToolbar,
+            rootView = binding.newConversationCoordinator,
+        )
+        binding.noContactsPlaceholder2.setTextColor(palette.primary)
+        binding.noContactsPlaceholder.setTextColor(palette.onSurfaceVariant)
+        binding.newConversationAddress.apply {
+            background = com.raku.smsrelay.ui.RelayDrawables.composerCapsule(context, palette)
+            setTextColor(palette.label)
+            setHintTextColor(palette.onSurfaceVariant)
+        }
+        binding.newConversationConfirm.applyColorFilter(palette.primary)
+        binding.addContactDivider.setBackgroundColor(palette.separator)
+        binding.suggestionsLabel.setTextColor(palette.primary)
     }
 
     private fun initContacts() {
@@ -108,7 +119,7 @@ class NewConversationActivity : SimpleActivity() {
             binding.newConversationConfirm.beVisibleIf(searchString.length > 2)
         }
 
-        binding.newConversationConfirm.applyColorFilter(getProperTextColor())
+        binding.newConversationConfirm.applyColorFilter(com.raku.smsrelay.ui.RelayTokens.palette(this).primary)
         binding.newConversationConfirm.setOnClickListener {
             val number = binding.newConversationAddress.value
             if (isShortCodeWithLetters(number)) {
@@ -127,7 +138,7 @@ class NewConversationActivity : SimpleActivity() {
             }
         }
 
-        val properPrimaryColor = getProperPrimaryColor()
+        val properPrimaryColor = com.raku.smsrelay.ui.RelayTokens.palette(this).primary
         binding.contactsLetterFastscroller.textColor = getProperTextColor().getColorStateList()
         binding.contactsLetterFastscroller.pressedTextColor = properPrimaryColor
         binding.contactsLetterFastscrollerThumb.setupWithFastScroller(binding.contactsLetterFastscroller)
@@ -274,6 +285,7 @@ class NewConversationActivity : SimpleActivity() {
             putExtra(THREAD_TITLE, name)
             putExtra(THREAD_TEXT, body.ifEmpty { intent.getStringExtra(Intent.EXTRA_TEXT) })
             putExtra(THREAD_NUMBER, number)
+            putExtra(THREAD_RECIPIENTS_SELECTED, true)
 
             if (intent.action == Intent.ACTION_SEND && intent.extras?.containsKey(Intent.EXTRA_STREAM) == true) {
                 val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)

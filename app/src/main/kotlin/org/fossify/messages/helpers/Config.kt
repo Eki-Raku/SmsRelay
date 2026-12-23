@@ -14,6 +14,10 @@ class Config(context: Context) : BaseConfig(context) {
         prefs.edit().putInt(USE_SIM_ID_PREFIX + number, SIMId).apply()
     }
 
+    internal fun clearUseSIMIdAtNumber(number: String) {
+        prefs.edit().remove(USE_SIM_ID_PREFIX + number).apply()
+    }
+
     fun getUseSIMIdAtNumber(number: String) = prefs.getInt(USE_SIM_ID_PREFIX + number, -1)
 
     var showCharacterCounter: Boolean
@@ -84,8 +88,9 @@ class Config(context: Context) : BaseConfig(context) {
     }
 
     var blockedKeywords: Set<String>
-        get() = prefs.getStringSet(BLOCKED_KEYWORDS, HashSet<String>())!!
-        set(blockedKeywords) = prefs.edit().putStringSet(BLOCKED_KEYWORDS, blockedKeywords).apply()
+        get() = prefs.getStringSet(BLOCKED_KEYWORDS, emptySet()).orEmpty().filterTo(linkedSetOf(), String::isNotBlank)
+        set(blockedKeywords) = prefs.edit()
+            .putStringSet(BLOCKED_KEYWORDS, blockedKeywords.filterTo(linkedSetOf(), String::isNotBlank)).apply()
 
     fun addBlockedKeyword(keyword: String) {
         blockedKeywords = blockedKeywords.plus(keyword)

@@ -1,192 +1,202 @@
 package org.fossify.messages.helpers
 
-import android.annotation.SuppressLint
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony.Mms
 import android.provider.Telephony.Sms
-import android.util.Base64
-import com.google.android.mms.pdu_alt.PduHeaders
-import com.klinker.android.send_message.Utils
 import org.fossify.commons.extensions.getLongValue
-import org.fossify.commons.extensions.queryCursor
-import org.fossify.commons.helpers.isRPlus
+import org.fossify.commons.helpers.isUpsideDownCakePlus
+import org.fossify.messages.extensions.getThreadId
 import org.fossify.messages.extensions.updateLastConversationMessage
 import org.fossify.messages.models.MmsAddress
 import org.fossify.messages.models.MmsBackup
 import org.fossify.messages.models.MmsPart
 import org.fossify.messages.models.SmsBackup
+import java.io.IOException
 
-class MessagesWriter(private val context: Context) {
-    private val INVALID_ID = -1L
-    private val contentResolver = context.contentResolver
+internal class MessagesWriter(private val context: Context) {
+    private val resolver = context.contentResolver
     private val modifiedThreadIds = mutableSetOf<Long>()
+    private val smsRows = BackupRows()
+    private val mmsRows = BackupRows()
 
-    fun writeSmsMessage(smsBackup: SmsBackup): Boolean {
-        val contentValues = smsBackup.toContentValues()
-        val threadId = Utils.getOrCreateThreadId(context, smsBackup.address)
-        contentValues.put(Sms.THREAD_ID, threadId)
-        if (smsExist(smsBackup)) return false
-        checkNotNull(contentResolver.insert(Sms.CONTENT_URI, contentValues))
-        modifiedThreadIds.add(threadId)
+    fun writeSmsMessage(backup: SmsBackup): Boolean {
+        val (clause, args) = backup.smsBackupIdentity()
+        val existing = context.queryBackupRows(
+            Sms.CONTENT_URI,
+            arrayOf(Sms._ID, Sms.SUBSCRIPTION_ID),
+            clause,
+            args,
+            "${Sms._ID} ASC",
+        ).use { smsRows.claimMatching(backup.subscriptionId, it.backupRows(Sms._ID, Sms.SUBSCRIPTION_ID)) }
+        if (existing != null) return false
+
+        val threadId = context.getThreadId(backup.address)
+        check(threadId > 0) { "Cannot recover SMS conversation" }
+        val values = backup.toContentValues().apply { put(Sms.THREAD_ID, threadId) }
+        val inserted = insert(Sms.CONTENT_URI, values, Sms.SUBSCRIPTION_ID, backup.subscriptionId)
+        try {
+            smsRows.created(inserted.requireMessageId())
+        } catch (error: Exception) {
+            removeAfterFailure(inserted, error)
+            throw error
+        }
+        modifiedThreadIds += threadId
         return true
     }
 
-    private fun smsExist(smsBackup: SmsBackup): Boolean {
-        val uri = Sms.CONTENT_URI
-        val projection = arrayOf(Sms._ID)
-        val selection = "${Sms.DATE} = ? AND ${Sms.ADDRESS} = ? AND ${Sms.TYPE} = ?"
-        val selectionArgs = arrayOf(
-            smsBackup.date.toString(), smsBackup.address, smsBackup.type.toString()
-        )
+    fun writeMmsMessage(backup: MmsBackup): Boolean {
+        val lineId = backup.subscriptionId.validBackupSubscription()?.toInt()
+        val sameAddress = context.mmsAddressMatcher(lineId)
+        val peers = backup.peers?.let {
+            indexedMmsPeers(backup.messageBox, backup.addresses, it.toList(), sameAddress)
+        } ?: context.resolveMmsPeers(backup.messageBox, backup.addresses, lineId ?: -1)
+        check(!peers.isNullOrEmpty()) { "Cannot recover MMS conversation participants" }
+        val threadId = context.getThreadId(peers)
+        check(threadId > 0) { "Cannot recover MMS conversation" }
 
-        var exists = false
-        context.queryCursor(uri, projection, selection, selectionArgs) {
-            exists = it.count > 0
-        }
-        return exists
-    }
-
-    fun writeMmsMessage(mmsBackup: MmsBackup): Boolean {
-        val threadId = getMmsThreadId(mmsBackup)
-        check(threadId != INVALID_ID)
-        var messageId = getMmsId(mmsBackup)
-        val created = messageId == INVALID_ID
-        if (created) {
-            val values = mmsBackup.toContentValues().apply { put(Mms.THREAD_ID, threadId) }
-            val inserted = checkNotNull(contentResolver.insert(Mms.CONTENT_URI, values))
-            messageId = checkNotNull(inserted.lastPathSegment?.toLongOrNull())
-            modifiedThreadIds.add(threadId)
-        }
-        var written = created
-        try {
-            mmsBackup.parts.forEach { if (writeMmsPart(it, messageId)) written = true }
-            mmsBackup.addresses.forEach { if (writeMmsAddress(it, messageId)) written = true }
-        } catch (error: Exception) {
-            if (created) {
-                runCatching { contentResolver.delete(Uri.withAppendedPath(Mms.CONTENT_URI, messageId.toString()), null, null) }
+        val partKeys = backup.parts.map { it.backupPartKey() }
+        val requiredAddresses = backup.addresses.distinctBy { it.type to it.address }
+        val missingById = mutableMapOf<Long, List<Int>>()
+        fun sameRole(first: MmsAddress, second: MmsAddress) =
+            first.type == second.type && sameAddress(first.address, second.address)
+        val existing = findMms(backup, threadId) { candidate ->
+            val parts: List<BackupPartKey> = try {
+                context.readBackupMmsParts(candidate).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            val part = cursor.readBackupPart()
+                            val partId = cursor.getLongValue(Mms.Part._ID)
+                            add(part.backupPartKey { context.openBackupPart(partId) })
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                return@findMms false
             }
+            val missingParts = missingBackupParts(partKeys, parts) ?: return@findMms false
+            val currentAddresses = context.readBackupMmsAddresses(candidate)
+            if (requiredAddresses.any { entry -> currentAddresses.none { sameRole(it, entry) } } ||
+                currentAddresses.any { entry -> requiredAddresses.none { sameRole(it, entry) } }) {
+                return@findMms false
+            }
+            // Without a transaction ID, a subset may be a separate same-time MMS.
+            if (backup.transactionId.isNullOrBlank() && missingParts.isNotEmpty()) return@findMms false
+            missingById[candidate] = missingParts
+            true
+        }
+
+        val insertedParts = mutableListOf<Uri>()
+        var insertedMms: Uri? = null
+        try {
+            val messageId = existing ?: insert(
+                Mms.CONTENT_URI,
+                backup.toContentValues().apply { put(Mms.THREAD_ID, threadId) },
+                Mms.SUBSCRIPTION_ID,
+                backup.subscriptionId,
+            ).also { insertedMms = it }.requireMessageId()
+            val parts = missingById[messageId] ?: backup.parts.indices
+            for (index in parts) writeMmsPart(backup.parts[index], messageId, insertedParts::add)
+            insertedMms?.let { messageUri ->
+                for (address in requiredAddresses) {
+                    val values = address.toContentValues().apply { put(Mms.Addr.MSG_ID, messageId) }
+                    checkNotNull(resolver.insert(mmsAddressUri(messageId), values))
+                }
+                val actualThread = context.queryBackupRows(messageUri, arrayOf(Mms.THREAD_ID)).use {
+                    if (it.moveToFirst()) it.getLong(0) else 0L
+                }
+                check(actualThread == threadId) { "System message store changed the recovered MMS conversation" }
+                mmsRows.created(messageId)
+            }
+        } catch (error: Exception) {
+            // Deleting the new PDU cascades to its addresses and parts. For an
+            // existing PDU, roll back only the parts this attempt inserted.
+            insertedMms?.let { removeAfterFailure(it, error) }
+                ?: insertedParts.asReversed().forEach { removeAfterFailure(it, error) }
             throw error
         }
+        val written = insertedMms != null || insertedParts.isNotEmpty()
+        if (written) modifiedThreadIds += threadId
         return written
     }
 
-    private fun getMmsThreadId(mmsBackup: MmsBackup): Long {
-        val address = when (mmsBackup.messageBox) {
-            Mms.MESSAGE_BOX_INBOX -> mmsBackup.addresses.firstOrNull { it.type == PduHeaders.FROM }?.address
-            else -> mmsBackup.addresses.firstOrNull { it.type == PduHeaders.TO }?.address
-        }
-        return if (!address.isNullOrEmpty()) {
-            Utils.getOrCreateThreadId(context, address)
-        } else {
-            INVALID_ID
-        }
-    }
-
-    private fun getMmsId(mmsBackup: MmsBackup): Long {
-        val threadId = getMmsThreadId(mmsBackup)
-        val uri = Mms.CONTENT_URI
-        val projection = arrayOf(Mms._ID)
-        val selection = "${Mms.DATE} = ? AND ${Mms.DATE_SENT} = ? AND ${Mms.THREAD_ID} = ? AND ${Mms.MESSAGE_BOX} = ?"
-        val selectionArgs = arrayOf(
-            mmsBackup.date.toString(),
-            mmsBackup.dateSent.toString(),
-            threadId.toString(),
-            mmsBackup.messageBox.toString()
+    private fun findMms(backup: MmsBackup, threadId: Long, sameMessage: (Long) -> Boolean): Long? {
+        val args = mutableListOf(
+            backup.date.toString(), backup.dateSent.toString(), threadId.toString(), backup.messageBox.toString(),
+            backup.messageType.toString(),
         )
-        var id = INVALID_ID
-        context.queryCursor(uri, projection, selection, selectionArgs) {
-            id = it.getLongValue(Mms._ID)
-        }
-
-        return id
-    }
-
-    @SuppressLint("NewApi")
-    private fun mmsAddressExist(mmsAddress: MmsAddress, messageId: Long): Boolean {
-        val addressUri = if (isRPlus()) {
-            Mms.Addr.getAddrUriForMessage(messageId.toString())
-        } else {
-            Uri.parse("content://mms/$messageId/addr")
-        }
-
-        val projection = arrayOf(Mms.Addr._ID)
-        val selection = "${Mms.Addr.TYPE} = ? AND ${Mms.Addr.ADDRESS} = ? AND ${Mms.Addr.MSG_ID} = ?"
-        val selectionArgs = arrayOf(
-            mmsAddress.type.toString(),
-            mmsAddress.address,
-            messageId.toString()
+        val clauses = mutableListOf(
+            "${Mms.DATE} = ?", "${Mms.DATE_SENT} = ?", "${Mms.THREAD_ID} = ?",
+            "${Mms.MESSAGE_BOX} = ?", "${Mms.MESSAGE_TYPE} = ?",
         )
-        var exists = false
-        context.queryCursor(addressUri, projection, selection, selectionArgs) {
-            exists = it.count > 0
-        }
-        return exists
-    }
-
-    @SuppressLint("NewApi")
-    private fun writeMmsAddress(mmsAddress: MmsAddress, messageId: Long): Boolean {
-        if (!mmsAddressExist(mmsAddress, messageId)) {
-            val addressUri = if (isRPlus()) {
-                Mms.Addr.getAddrUriForMessage(messageId.toString())
+        for ((column, value) in listOf(Mms.TRANSACTION_ID to backup.transactionId, Mms.SUBJECT to backup.subject)) {
+            if (value == null) {
+                clauses += "$column IS NULL"
             } else {
-                Uri.parse("content://mms/$messageId/addr")
+                clauses += "$column = ?"
+                args += value
             }
-
-            val contentValues = mmsAddress.toContentValues()
-            contentValues.put(Mms.Addr.MSG_ID, messageId)
-            checkNotNull(contentResolver.insert(addressUri, contentValues))
-            return true
         }
-        return false
+        return context.queryBackupRows(
+            Mms.CONTENT_URI,
+            arrayOf(Mms._ID, Mms.SUBSCRIPTION_ID),
+            clauses.joinToString(" AND "),
+            args.toTypedArray(),
+            "${Mms._ID} ASC",
+        ).use {
+            mmsRows.claimMatching(backup.subscriptionId, it.backupRows(Mms._ID, Mms.SUBSCRIPTION_ID), sameMessage)
+        }
     }
 
-    private fun writeMmsPart(mmsPart: MmsPart, messageId: Long): Boolean {
-        if (mmsPartExist(mmsPart, messageId)) return false
-        val uri = Uri.parse("content://mms/${messageId}/part")
-        val values = mmsPart.toContentValues().apply { put(Mms.Part.MSG_ID, messageId) }
-        val partUri = checkNotNull(contentResolver.insert(uri, values))
+    private fun writeMmsPart(part: MmsPart, messageId: Long, inserted: (Uri) -> Unit) {
+        val inlineText = part.storesInlineText()
+        val values = part.toContentValues().apply {
+            put(Mms.Part.MSG_ID, messageId)
+            if (inlineText) put(Mms.Part.TEXT, part.inlineBackupText())
+        }
+        val partUri = checkNotNull(resolver.insert(mmsPartUri(messageId), values))
+        inserted(partUri)
+        if (!inlineText) {
+            part.openBackupData().use { source ->
+                checkNotNull(resolver.openOutputStream(partUri)).use { source.copyTo(it) }
+            }
+        }
+    }
+
+    private fun insert(uri: Uri, values: ContentValues, column: String, sourceSubscription: Long): Uri {
+        val subscriptionId = sourceSubscription.validBackupSubscription() ?: -1
+        values.put(column, subscriptionId)
+        val inserted = try {
+            resolver.insert(uri, values)
+        } catch (error: RuntimeException) {
+            // Retry with the previous Android 14+ compatibility value after an explicit rejection.
+            if (!isUpsideDownCakePlus() || subscriptionId < 0 || (error !is SecurityException && error !is IllegalArgumentException)) {
+                throw error
+            }
+            values.put(column, -1L)
+            resolver.insert(uri, values)
+        }
+        return checkNotNull(inserted) { "System message store rejected the backup entry" }
+    }
+
+    private fun removeAfterFailure(uri: Uri, error: Exception) {
         try {
-            if (mmsPart.isNonText()) {
-                checkNotNull(contentResolver.openOutputStream(partUri)).use {
-                    it.write(Base64.decode(mmsPart.data, Base64.DEFAULT))
-                }
-            }
-        } catch (error: Exception) {
-            runCatching { contentResolver.delete(partUri, null, null) }
-            throw error
+            resolver.delete(uri, null, null)
+        } catch (cleanup: Exception) {
+            error.addSuppressed(cleanup)
         }
-        return true
     }
 
-    @SuppressLint("NewApi")
-    private fun mmsPartExist(mmsPart: MmsPart, messageId: Long): Boolean {
-        val uri = Uri.parse("content://mms/${messageId}/part")
-        val projection = arrayOf(Mms.Part._ID)
-        val selection = "${Mms.Part.CONTENT_LOCATION} = ? AND ${Mms.Part.CONTENT_TYPE} = ? AND ${Mms.Part.MSG_ID} = ? AND ${Mms.Part.CONTENT_ID} = ?"
-        val selectionArgs = arrayOf(
-            mmsPart.contentLocation.toString(),
-            mmsPart.contentType,
-            messageId.toString(),
-            mmsPart.contentId.toString()
-        )
-
-        var exists = false
-        context.queryCursor(uri, projection, selection, selectionArgs) {
-            exists = it.count > 0
-        }
-        return exists
-    }
-
-    /** Fixes the timestamps of all conversations modified by previous writes. */
+    /** The provider sets affected conversation timestamps to the insertion time. */
     fun fixConversationDates() {
-        // This method should be called after messages are written, to set the correct conversation
-        // timestamps.
-        //
-        // It is necessary because when we insert a message, Android's Telephony provider sets the
-        // conversation date to the current time rather than the time of the message that was
-        // inserted. Source code reference:
-        // https://android.googlesource.com/platform/packages/providers/TelephonyProvider/+/android14-release/src/com/android/providers/telephony/MmsSmsDatabaseHelper.java#134
-        context.updateLastConversationMessage(modifiedThreadIds)
+        if (modifiedThreadIds.isNotEmpty()) context.updateLastConversationMessage(modifiedThreadIds)
     }
 }
+
+private fun Cursor.backupRows(idColumn: String, subscriptionColumn: String): Sequence<BackupRow> = sequence {
+    while (moveToNext()) yield(BackupRow(getLongValue(idColumn), backupSubscription(subscriptionColumn)))
+}
+
+private fun Uri.requireMessageId(): Long = checkNotNull(lastPathSegment?.toLongOrNull()?.takeIf { it > 0 })

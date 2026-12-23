@@ -20,6 +20,10 @@ import org.fossify.messages.helpers.refreshConversations
 import org.fossify.messages.helpers.refreshMessages
 import org.fossify.messages.messaging.SmsSendReceipts
 import org.fossify.messages.messaging.SmsReceiptOutcome
+import org.fossify.messages.messaging.SmsGroupSends
+import org.fossify.messages.messaging.GroupRecipientOutcome
+import org.fossify.messages.messaging.outcome
+import org.fossify.messages.messaging.withSentPart
 
 /** Handles updating databases and states when a SMS message is sent. */
 class SmsStatusSentReceiver : SendStatusReceiver() {
@@ -28,26 +32,45 @@ class SmsStatusSentReceiver : SendStatusReceiver() {
         val uri = intent.data ?: return
         val messageId = uri.lastPathSegment?.toLongOrNull() ?: return
         val succeeded = receiverResultCode == Activity.RESULT_OK
-        SmsSendReceipts.record(
-            context, messageId, intent.getStringExtra(EXTRA_SEND_TOKEN),
-            intent.getIntExtra(EXTRA_SEND_PART, -1), succeeded,
-        ) { outcome ->
-            val type = when (outcome) {
-                SmsReceiptOutcome.WAITING -> return@record
-                SmsReceiptOutcome.SENT -> Sms.MESSAGE_TYPE_SENT
-                SmsReceiptOutcome.FAILED -> Sms.MESSAGE_TYPE_FAILED
-            }
-            context.messagingUtils.updateSmsMessageSendingStatus(uri, type)
-            context.messagesDB.updateType(messageId, type)
-            if (!succeeded) {
-                context.messagingUtils.maybeShowErrorToast(
-                    resultCode = receiverResultCode,
-                    errorCode = intent.getIntExtra(EXTRA_ERROR_CODE, NO_ERROR_CODE),
-                    noDefault = intent.getBooleanExtra(EXTRA_NO_DEFAULT, false),
+        synchronized(SmsGroupSends.lock) {
+            val dao = context.messagesDB
+            val recipient = dao.getSmsGroupRecipientByChild(messageId)
+            if (recipient != null) {
+                val updated = recipient.withSentPart(
+                    intent.getStringExtra(EXTRA_SEND_TOKEN), intent.getIntExtra(EXTRA_SEND_PART, -1), succeeded
                 )
-                showSendingFailedNotification(context, messageId)
+                if (updated != recipient) {
+                    dao.putSmsGroupRecipient(updated)
+                    SmsGroupSends.project(context, recipient.groupId)
+                    if (updated.outcome == GroupRecipientOutcome.FAILED || updated.outcome == GroupRecipientOutcome.PARTIAL) {
+                        reportError(context, intent, receiverResultCode, messageId)
+                    }
+                }
+                return
+            }
+            SmsSendReceipts.record(
+                context, messageId, intent.getStringExtra(EXTRA_SEND_TOKEN),
+                intent.getIntExtra(EXTRA_SEND_PART, -1), succeeded,
+            ) { outcome ->
+                val type = when (outcome) {
+                    SmsReceiptOutcome.WAITING -> return@record
+                    SmsReceiptOutcome.SENT -> Sms.MESSAGE_TYPE_SENT
+                    SmsReceiptOutcome.FAILED -> Sms.MESSAGE_TYPE_FAILED
+                }
+                context.messagingUtils.updateSmsMessageSendingStatus(uri, type)
+                context.messagesDB.updateType(messageId, type)
+                if (!succeeded) reportError(context, intent, receiverResultCode, messageId)
             }
         }
+    }
+
+    private fun reportError(context: Context, intent: Intent, receiverResultCode: Int, messageId: Long) {
+        context.messagingUtils.maybeShowErrorToast(
+            resultCode = receiverResultCode,
+            errorCode = intent.getIntExtra(EXTRA_ERROR_CODE, NO_ERROR_CODE),
+            noDefault = intent.getBooleanExtra(EXTRA_NO_DEFAULT, false),
+        )
+        showSendingFailedNotification(context, messageId)
     }
 
     override fun updateAppDatabase(context: Context, intent: Intent, receiverResultCode: Int) {

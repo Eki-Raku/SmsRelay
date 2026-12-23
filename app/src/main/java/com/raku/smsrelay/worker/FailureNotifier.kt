@@ -31,6 +31,7 @@ class FailureNotifier(private val context: Context) {
         )
 
         val intent = Intent(context, RelaySettingsActivity::class.java)
+            .setAction(ACTION_SHOW_FAILURES)
         val pendingIntent = PendingIntent.getActivity(
             context,
             0,
@@ -50,7 +51,8 @@ class FailureNotifier(private val context: Context) {
         }
     }
 
-    private companion object {
-        const val CHANNEL_ID = "forward-failures"
+    companion object {
+        const val ACTION_SHOW_FAILURES = "com.raku.smsrelay.SHOW_FAILURES"
+        private const val CHANNEL_ID = "forward-failures"
     }
 }

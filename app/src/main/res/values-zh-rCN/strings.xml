@@ -163,4 +163,7 @@
     <string name="mms_error_carrier_disabled">未发送消息：运营商不允许彩信</string>
     <string name="mms_sending_error_details">%1$s (M%2$d)</string>
     <string name="mms_sending_error_http_details">%1$s (M%2$d/%3$d)</string>
+    <string name="export_cached_messages_unavailable">没有可导出的消息。系统短信库中找不到 %1$d 条缓存消息。</string>
+    <string name="export_messages_with_omissions">备份已保存，%1$d 条仅在缓存中可见的消息未导出。</string>
+    <string name="export_incomplete_document">导出失败，无法删除或清空未完成的备份。</string>
 </resources>

@@ -73,8 +73,20 @@ class ConversationDetailsActivity : SimpleActivity() {
         super.onResume()
         setupTopAppBar(binding.conversationDetailsAppbar, NavigationIcon.Arrow)
         updateTextColors(binding.conversationDetailsHolder)
+        val palette = applyRelayBar(
+            appBar = binding.conversationDetailsAppbar,
+            toolbar = binding.conversationDetailsToolbar,
+            rootView = binding.conversationDetailsCoordinator,
+            grouped = true,
+        )
+        com.raku.smsrelay.ui.RelayTheme.upgradeLegacySwitchHolder(
+            this,
+            binding.customNotificationsHolder,
+            binding.customNotifications,
+            palette,
+        )
 
-        val primaryColor = getProperPrimaryColor()
+        val primaryColor = palette.primary
         arrayOf(
             binding.notificationsHeading,
             binding.conversationNameHeading,

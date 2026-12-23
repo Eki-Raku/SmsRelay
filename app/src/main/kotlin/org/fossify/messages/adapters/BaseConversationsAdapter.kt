@@ -34,6 +34,7 @@ abstract class BaseConversationsAdapter(
     recyclerView: MyRecyclerView,
     onRefresh: () -> Unit,
     itemClick: (Any) -> Unit,
+    private val showDrafts: Boolean = true,
 ) : MyRecyclerViewListAdapter<Conversation>(
     activity = activity,
     recyclerView = recyclerView,
@@ -78,6 +79,7 @@ abstract class BaseConversationsAdapter(
 
     @SuppressLint("NotifyDataSetChanged")
     fun updateDrafts() {
+        if (!showDrafts) return
         ensureBackgroundThread {
             val newDrafts = HashMap<Long, String>()
             fetchDrafts(newDrafts)
@@ -132,7 +134,7 @@ abstract class BaseConversationsAdapter(
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
-        com.raku.smsrelay.ui.LiquidGlassMotion.resetInteractivePress(ItemConversationBinding.bind(holder.itemView).conversationFrame)
+        com.raku.smsrelay.ui.RelayMotion.resetInteractivePress(ItemConversationBinding.bind(holder.itemView).conversationFrame)
         if (!activity.isDestroyed && !activity.isFinishing) {
             val itemView = ItemConversationBinding.bind(holder.itemView)
             Glide.with(activity).clear(itemView.conversationImage)
@@ -148,46 +150,37 @@ abstract class BaseConversationsAdapter(
 
     private fun setupView(view: View, conversation: Conversation) {
         ItemConversationBinding.bind(view).apply {
-            val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
+            val palette = com.raku.smsrelay.ui.RelayTokens.palette(activity)
             val selected = selectedKeys.contains(selectionKey(conversation.threadId))
-            root.background = com.raku.smsrelay.ui.LiquidGlassDrawables.insetRowRipple(activity, palette)
+            // conversationFrame is the root. Keep the ripple above the selection fill.
+            root.foreground = com.raku.smsrelay.ui.RelayDrawables.insetRowRipple(activity, palette)
+            root.setBackgroundColor(if (selected) palette.secondaryContainer else android.graphics.Color.TRANSPARENT)
             root.isSelected = selected
-            conversationFrame.background = if (selected) android.graphics.drawable.ColorDrawable(palette.separator) else null
-            com.raku.smsrelay.ui.LiquidGlassMotion.attachInteractivePress(
-                conversationFrame,
-                pressedScale = 0.988f,
-                hapticOnClick = false,
-            )
 
             val smsDraft = drafts[conversation.threadId]
             draftIndicator.beVisibleIf(!smsDraft.isNullOrEmpty())
-            draftIndicator.setTextColor(palette.systemOrange)
+            draftIndicator.setTextColor(palette.warning)
 
             pinIndicator.beVisibleIf(
                 activity.config.pinnedConversations.contains(conversation.threadId.toString())
             )
-            pinIndicator.applyColorFilter(palette.secondaryLabel)
+            pinIndicator.applyColorFilter(palette.onSurfaceVariant)
 
-            conversationFrame.isSelected = selected
             conversationDivider.setBackgroundColor(palette.separator)
 
             conversationAddress.apply {
                 text = conversation.title
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 1.12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
             }
 
             conversationBodyShort.apply {
                 text = smsDraft ?: conversation.snippet
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.92f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.875f)
             }
 
             conversationDate.apply {
-                text = (conversation.date * 1000L).formatDateOrTime(
-                    context = context,
-                    hideTimeOnOtherDays = true,
-                    showCurrentYear = false
-                )
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.84f)
+                text = formatConversationTimestamp(conversation)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.75f)
             }
 
             val isUnread = !conversation.read
@@ -195,7 +188,7 @@ abstract class BaseConversationsAdapter(
                 isUnread && conversation.isScheduled -> Typeface.BOLD_ITALIC
                 isUnread -> Typeface.BOLD
                 conversation.isScheduled -> Typeface.ITALIC
-                else -> Typeface.BOLD
+                else -> Typeface.NORMAL
             }
             val bodyStyle = when {
                 isUnread && conversation.isScheduled -> Typeface.BOLD_ITALIC
@@ -207,10 +200,10 @@ abstract class BaseConversationsAdapter(
             conversationAddress.setTypeface(customTypeface, titleStyle)
             conversationAddress.setTextColor(palette.label)
             conversationBodyShort.setTypeface(customTypeface, bodyStyle)
-            conversationBodyShort.setTextColor(if (isUnread) palette.label else palette.secondaryLabel)
+            conversationBodyShort.setTextColor(if (isUnread) palette.label else palette.onSurfaceVariant)
             conversationBodyShort.alpha = 1f
             conversationDate.setTypeface(customTypeface, if (isUnread) Typeface.BOLD else Typeface.NORMAL)
-            conversationDate.setTextColor(if (isUnread) palette.systemBlue else palette.secondaryLabel)
+            conversationDate.setTextColor(if (isUnread) palette.primary else palette.onSurfaceVariant)
 
             setupBadgeCount(unreadCountBadge, isUnread, conversation.unreadCount)
             val placeholder = if (conversation.isGroupConversation) {
@@ -232,24 +225,32 @@ abstract class BaseConversationsAdapter(
         view.apply {
             beVisibleIf(isUnread)
             if (isUnread) {
-                val palette = com.raku.smsrelay.ui.LiquidGlassTokens.palette(activity)
+                val palette = com.raku.smsrelay.ui.RelayTokens.palette(activity)
                 text = when {
                     count > MAX_UNREAD_BADGE_COUNT -> "$MAX_UNREAD_BADGE_COUNT+"
-                    count == 0 -> ""
+                    count <= 0 -> "1"
                     else -> count.toString()
                 }
-                setTextColor(android.graphics.Color.WHITE)
+                setTextColor(palette.onPrimary)
                 background = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                    cornerRadius = com.raku.smsrelay.ui.LiquidGlassTokens.BUTTON_MINI_HEIGHT_DP *
+                    cornerRadius = com.raku.smsrelay.ui.RelayTokens.BUTTON_MINI_HEIGHT_DP *
                         resources.displayMetrics.density
-                    setColor(palette.systemBlue)
+                    setColor(palette.primary)
                 }
             }
         }
     }
 
-    override fun onChange(position: Int) = currentList.getOrNull(position)?.title ?: ""
+    override fun onChange(position: Int): CharSequence =
+        currentList.getOrNull(position)?.takeIf { it.date > 0 }?.let(::formatConversationTimestamp).orEmpty()
+
+    private fun formatConversationTimestamp(conversation: Conversation): String =
+        (conversation.date * 1000L).formatDateOrTime(
+            context = activity,
+            hideTimeOnOtherDays = true,
+            showCurrentYear = false,
+        )
 
     private fun saveRecyclerViewState() {
         recyclerViewState = recyclerView.layoutManager?.onSaveInstanceState()

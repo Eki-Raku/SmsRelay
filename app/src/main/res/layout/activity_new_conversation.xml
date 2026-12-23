@@ -29,10 +29,15 @@
         <org.fossify.commons.views.MyEditText
             android:id="@+id/new_conversation_address"
             android:layout_width="match_parent"
-            android:layout_height="@dimen/normal_icon_size"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_marginStart="@dimen/activity_margin"
             android:layout_marginEnd="@dimen/activity_margin"
             android:layout_toStartOf="@+id/new_conversation_confirm"
+            android:layout_marginVertical="8dp"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp"
+            android:maxLines="1"
             android:background="@android:color/transparent"
             android:gravity="center_vertical"
             android:hint="@string/add_contact_or_number"
@@ -41,7 +46,9 @@
 
         <ImageView
             android:id="@+id/new_conversation_confirm"
-            android:layout_width="@dimen/normal_icon_size"
+            android:layout_width="48dp"
+            android:contentDescription="@string/relay_open_conversation"
+            android:layout_marginEnd="8dp"
             android:layout_height="@dimen/normal_icon_size"
             android:layout_alignTop="@+id/new_conversation_address"
             android:layout_alignBottom="@+id/new_conversation_address"
@@ -71,7 +78,6 @@
             android:paddingRight="@dimen/activity_margin"
             android:text="@string/no_access_to_contacts"
             android:textSize="@dimen/bigger_text_size"
-            android:textStyle="italic"
             android:visibility="gone" />
 
         <org.fossify.commons.views.MyTextView

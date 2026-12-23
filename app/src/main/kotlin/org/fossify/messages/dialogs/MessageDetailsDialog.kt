@@ -2,12 +2,11 @@ package org.fossify.messages.dialogs
 
 import android.annotation.SuppressLint
 import android.telephony.SubscriptionInfo
+import com.raku.smsrelay.ui.RelayTokens
+import com.raku.smsrelay.ui.RelayUi
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.dialogs.BasePropertiesDialog
-import org.fossify.commons.extensions.getAlertDialogBuilder
-import org.fossify.commons.extensions.getTimeFormat
 import org.fossify.commons.extensions.getTimeFormatWithSeconds
-import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.messages.R
 import org.fossify.messages.extensions.config
 import org.fossify.messages.messaging.activeSmsSubscriptions
@@ -25,11 +24,13 @@ class MessageDetailsDialog(val activity: BaseSimpleActivity, val message: Messag
         }
         addProperty(message.getSentOrReceivedAtLabel(), message.getSentOrReceivedAt())
 
-        activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok) { _, _ -> }
-            .apply {
-                activity.setupDialogStuff(mDialogView.root, this, R.string.message_details)
-            }
+        RelayUi.showCustomDialog(
+            context = activity,
+            palette = RelayTokens.palette(activity),
+            title = activity.getString(R.string.message_details),
+            customView = mDialogView.root,
+            positiveLabel = activity.getString(org.fossify.commons.R.string.ok),
+        )
     }
 
     private fun Message.getSenderOrReceiverLabel(): Int {

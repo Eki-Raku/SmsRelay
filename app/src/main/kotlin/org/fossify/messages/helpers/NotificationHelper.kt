@@ -14,6 +14,7 @@ import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.net.toUri
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.notificationManager
 import org.fossify.commons.helpers.SimpleContactsHelper
@@ -26,6 +27,8 @@ import org.fossify.messages.messaging.isShortCodeWithLetters
 import org.fossify.messages.receivers.DeleteSmsReceiver
 import org.fossify.messages.receivers.DirectReplyReceiver
 import org.fossify.messages.receivers.MarkAsReadReceiver
+import org.fossify.messages.receivers.SendStatusReceiver
+import org.fossify.messages.receivers.resolveNotificationReply
 
 class NotificationHelper(private val context: Context) {
 
@@ -96,30 +99,31 @@ class NotificationHelper(private val context: Context) {
         val isNoReplySms = isShortCodeWithLetters(address)
         if (!isNoReplySms) {
             val replyLabel = context.getString(R.string.reply)
-            val remoteInput = RemoteInput.Builder(REPLY)
-                .setLabel(replyLabel)
-                .build()
-
-            val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
-                putExtra(THREAD_ID, threadId)
-                putExtra(THREAD_NUMBER, address)
-                putExtra(org.fossify.messages.receivers.SendStatusReceiver.EXTRA_SUB_ID, subscriptionId)
-            }
-
-            val replyPendingIntent =
-                PendingIntent.getBroadcast(
-                    context.applicationContext,
-                    notificationId,
-                    replyIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            val reply = context.resolveNotificationReply(threadId, messageId, isMms, address, subscriptionId)
+            if (reply == null) {
+                replyAction = NotificationCompat.Action.Builder(
+                    R.drawable.ic_send_vector, context.getString(R.string.relay_open_conversation), contentPendingIntent
+                ).build()
+            } else {
+                val remoteInput = RemoteInput.Builder(REPLY).setLabel(replyLabel).build()
+                val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
+                    data = "smsrelay:reply/$threadId/${if (isMms) "mms" else "sms"}/$messageId".toUri()
+                    putExtra(THREAD_ID, threadId)
+                    putExtra(THREAD_NUMBER, address)
+                    putExtra(MESSAGE_ID, messageId)
+                    putExtra(IS_MMS, isMms)
+                    putExtra(SendStatusReceiver.EXTRA_SUB_ID, subscriptionId)
+                    putStringArrayListExtra(DirectReplyReceiver.EXTRA_PEERS, ArrayList(reply.addresses))
+                    putExtra(DirectReplyReceiver.EXTRA_REPLY_SIM, reply.subscriptionId)
+                }
+                val replyPendingIntent = PendingIntent.getBroadcast(
+                    context, notificationId, replyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
-            replyAction = NotificationCompat.Action.Builder(
-                R.drawable.ic_send_vector,
-                replyLabel,
-                replyPendingIntent
-            )
-                .addRemoteInput(remoteInput)
-                .build()
+                replyAction = NotificationCompat.Action.Builder(
+                    R.drawable.ic_send_vector, replyLabel, replyPendingIntent
+                ).addRemoteInput(remoteInput).build()
+            }
         }
 
         val largeIcon = bitmap ?: if (sender != null) {
@@ -225,6 +229,29 @@ class NotificationHelper(private val context: Context) {
             .setChannelId(notificationChannelId)
 
         notificationManager.notify(notificationId, builder.build())
+    }
+
+    internal fun showReplyConfirmation(threadId: Long, draft: String) {
+        if (threadId <= 0) return
+        createChannel(NOTIFICATION_CHANNEL_ID, context.getString(R.string.channel_received_sms))
+        val notificationId = threadId.hashCode()
+        val intent = Intent(context, ThreadActivity::class.java).apply {
+            data = "smsrelay:confirm-reply/$threadId".toUri()
+            putExtra(THREAD_ID, threadId)
+            putExtra(THREAD_TEXT, draft)
+        }
+        val pending = PendingIntent.getActivity(
+            context, notificationId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_messenger)
+            .setContentTitle(context.getString(R.string.relay_confirm_notification_reply))
+            .setContentText(context.getString(R.string.relay_open_conversation))
+            .setContentIntent(pending)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .build()
+        notificationManager.notify(notificationId, notification)
     }
 
     private fun createChannel(id: String, name: String) {

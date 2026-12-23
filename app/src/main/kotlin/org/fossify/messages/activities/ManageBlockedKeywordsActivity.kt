@@ -58,6 +58,12 @@ class ManageBlockedKeywordsActivity : SimpleActivity(), RefreshRecyclerViewListe
     override fun onResume() {
         super.onResume()
         setupTopAppBar(binding.blockKeywordsAppbar, NavigationIcon.Arrow)
+        val palette = applyRelayBar(
+            appBar = binding.blockKeywordsAppbar,
+            toolbar = binding.blockKeywordsToolbar,
+            rootView = binding.blockKeywordsCoordinator,
+        )
+        binding.manageBlockedKeywordsPlaceholder2.setTextColor(palette.primary)
     }
 
     private fun setupOptionsMenu() {

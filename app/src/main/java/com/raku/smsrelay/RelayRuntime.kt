@@ -8,13 +8,11 @@ import com.raku.smsrelay.data.AppDatabase
 import com.raku.smsrelay.data.ForwardMessageEntity
 import com.raku.smsrelay.data.ForwardRetention
 import com.raku.smsrelay.data.SettingsRepository
-import com.raku.smsrelay.data.shouldStartResident
 import com.raku.smsrelay.mail.SmtpMailClient
 import com.raku.smsrelay.mail.SmtpSettingsPolicy
 import com.raku.smsrelay.receiver.ForwardIngress
 import com.raku.smsrelay.receiver.SmsParser
 import com.raku.smsrelay.role.SmsRoleManager
-import com.raku.smsrelay.service.RelayForegroundService
 import com.raku.smsrelay.worker.FailureNotifier
 import com.raku.smsrelay.worker.ForwardScheduler
 import java.util.UUID
@@ -105,27 +103,12 @@ class RelayRuntime private constructor(context: Context) {
         }
     }
 
-    suspend fun setBackgroundResident(context: Context, enabled: Boolean) {
-        settingsRepository.setBackgroundResident(enabled)
-        if (enabled) startResident(context, fromBoot = false) else RelayForegroundService.stop(context)
-    }
-
     companion object {
         @Volatile
         private var instance: RelayRuntime? = null
 
         fun get(context: Context): RelayRuntime = instance ?: synchronized(this) {
             instance ?: RelayRuntime(context.applicationContext).also { instance = it }
-        }
-
-        fun startResident(context: Context, fromBoot: Boolean) {
-            val settings = get(context).settingsRepository.settings.value
-            if (!settings.shouldStartResident(fromBoot)) return
-            try {
-                RelayForegroundService.start(context)
-            } catch (_: Exception) {
-                android.util.Log.w("SmsRelay", "Android denied relay foreground service start")
-            }
         }
 
         // Invoked while Fossify still owns the asynchronous SMS_DELIVER broadcast.
