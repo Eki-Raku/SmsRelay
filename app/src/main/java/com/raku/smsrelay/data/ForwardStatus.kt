@@ -10,6 +10,5 @@ object ForwardStatus {
     const val UNKNOWN = "UNKNOWN"
     const val INVALIDATED = "INVALIDATED"
     const val EXPIRED = "EXPIRED"
-    const val FILTERED = "FILTERED"
 }
 

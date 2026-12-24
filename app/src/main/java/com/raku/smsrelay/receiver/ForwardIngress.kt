@@ -6,7 +6,6 @@ import com.raku.smsrelay.data.ForwardMessageEntity
 import com.raku.smsrelay.data.ForwardStatus
 import com.raku.smsrelay.data.SettingsRepository
 import com.raku.smsrelay.data.SmtpSettings
-import com.raku.smsrelay.sms.SensitiveSms
 import com.raku.smsrelay.worker.ForwardScheduler
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -14,17 +13,7 @@ import kotlinx.coroutines.CancellationException
 enum class IngressDecision {
     DISABLED,
     DUPLICATE,
-    FILTERED,
     SCHEDULE,
-}
-
-object ForwardIngressPolicy {
-    fun decide(enabled: Boolean, inserted: Boolean, filtered: Boolean = false): IngressDecision = when {
-        !enabled -> IngressDecision.DISABLED
-        !inserted -> IngressDecision.DUPLICATE
-        filtered -> IngressDecision.FILTERED
-        else -> IngressDecision.SCHEDULE
-    }
 }
 
 class ForwardIngress internal constructor(
@@ -39,17 +28,14 @@ class ForwardIngress internal constructor(
         val current = settings()
         if (!current.enabled) return IngressDecision.DISABLED
 
-        val filtered = SensitiveSms.isSensitive(parsed.body)
         val message = ForwardMessageEntity(
             id = UUID.randomUUID().toString(),
             dedupeKey = dedupeKey(parsed),
-            sender = if (filtered) "" else parsed.sender,
-            body = if (filtered) "" else parsed.body,
+            sender = parsed.sender,
+            body = parsed.body,
             receivedAtEpochMs = parsed.receivedAtEpochMs,
-            subscriptionId = parsed.subscriptionId.takeUnless { filtered },
-            simLabel = parsed.simLabel.takeUnless { filtered },
-            status = if (filtered) ForwardStatus.FILTERED else ForwardStatus.PENDING,
-            lastError = "SENSITIVE".takeIf { filtered },
+            subscriptionId = parsed.subscriptionId,
+            simLabel = parsed.simLabel,
             configVersion = current.version,
         )
         dao.clearLocalInsertFailure("provider-${message.dedupeKey}")
@@ -59,17 +45,15 @@ class ForwardIngress internal constructor(
             dao.invalidateOlder(latest.version)
             return IngressDecision.DISABLED
         }
-        val decision = ForwardIngressPolicy.decide(enabled = true, inserted = inserted, filtered = filtered)
-        if (decision == IngressDecision.SCHEDULE) {
-            try {
-                enqueue(message.id)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                android.util.Log.w("SmsRelay", "Forward scheduling deferred")
-            }
+        if (!inserted) return IngressDecision.DUPLICATE
+        try {
+            enqueue(message.id)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            android.util.Log.w("SmsRelay", "Forward scheduling deferred")
         }
-        return decision
+        return IngressDecision.SCHEDULE
     }
 
     suspend fun recordLocalInsertFailure(parsed: ParsedSms) {

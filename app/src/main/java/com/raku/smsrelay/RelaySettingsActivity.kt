@@ -541,11 +541,11 @@ class RelaySettingsActivity : ComponentActivity() {
             setPadding(0, dp(RelayTokens.SPACE_XS_DP), 0, 0)
         })
 
-        row.lastError?.takeIf(String::isNotBlank)?.let { error ->
+        row.lastError?.takeIf { row.status != LEGACY_FILTERED && it.isNotBlank() }?.let { error ->
             item.addView(TextView(this).apply {
                 text = describeError(error)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, RelayTokens.TEXT_FOOTNOTE_SP)
-                setTextColor(if (row.status == ForwardStatus.FILTERED) palette.onSurfaceVariant else palette.errorColor)
+                setTextColor(palette.errorColor)
                 setPadding(0, dp(RelayTokens.SPACE_XS_DP), 0, 0)
             })
         }
@@ -814,7 +814,7 @@ class RelaySettingsActivity : ComponentActivity() {
         ForwardStatus.SENT -> R.string.relay_ux_status_sent
         ForwardStatus.RETRY -> R.string.relay_ux_status_retry
         ForwardStatus.FAILED -> R.string.relay_ux_status_failed
-        ForwardStatus.FILTERED -> R.string.relay_ux_status_filtered
+        LEGACY_FILTERED -> R.string.relay_legacy_not_forwarded
         ForwardStatus.INVALIDATED -> R.string.relay_status_invalidated
         ForwardStatus.EXPIRED -> R.string.relay_status_expired
         ForwardStatus.LOCAL_INSERT_FAILED -> R.string.relay_status_local_failure
@@ -830,7 +830,6 @@ class RelaySettingsActivity : ComponentActivity() {
             "SMTP_REJECTED" -> R.string.relay_error_rejected
             "SMTP_TEMPORARY" -> R.string.relay_error_temporary
             "SMTP_NETWORK" -> R.string.relay_error_network
-            "SENSITIVE" -> R.string.relay_error_sensitive
             "LOCAL_INSERT_FAILED" -> R.string.relay_error_local_insert
             "INVALID_SENDER" -> R.string.relay_ux_invalid_sender
             "INVALID_RECIPIENT" -> R.string.relay_ux_invalid_recipient
@@ -847,7 +846,6 @@ class RelaySettingsActivity : ComponentActivity() {
         ForwardStatus.SENT -> palette.success
         ForwardStatus.RETRY -> palette.warning
         ForwardStatus.FAILED -> palette.errorColor
-        ForwardStatus.FILTERED -> palette.info
         else -> palette.neutral
     }
 
@@ -861,10 +859,12 @@ class RelaySettingsActivity : ComponentActivity() {
         const val SELF_DRAFT = "relay-self-draft"
         const val REENTER_CODE = "relay-reenter-code"
         const val TEST_ID = "relay-test-id"
+        // Read-only label for terminal records written by older versions.
+        const val LEGACY_FILTERED = "FILTERED"
         const val HISTORY_LIMIT = 25
         const val WIDE_COMPACT_DP = 400
         const val HISTORY_OPEN = "relay-history-open"
-        val TERMINAL_STATUSES = setOf(ForwardStatus.SENT, ForwardStatus.FAILED, ForwardStatus.FILTERED,
+        val TERMINAL_STATUSES = setOf(ForwardStatus.SENT, ForwardStatus.FAILED,
             ForwardStatus.UNKNOWN, ForwardStatus.INVALIDATED, ForwardStatus.EXPIRED)
     }
 }

@@ -43,7 +43,7 @@
     <string name="relay_ux_status_sent">Server accepted</string>
     <string name="relay_ux_status_retry">Waiting to retry</string>
     <string name="relay_ux_status_failed">Failed</string>
-    <string name="relay_ux_status_filtered">Filtered</string>
+    <string name="relay_legacy_not_forwarded">Not forwarded by an earlier version</string>
     <string name="relay_ux_status_unknown">Unknown status</string>
     <string name="relay_status_enabled">Enabled</string>
     <string name="relay_status_disabled">Off</string>
@@ -65,7 +65,6 @@
     <string name="relay_error_rejected">SMTP request rejected</string>
     <string name="relay_error_temporary">SMTP temporarily unavailable</string>
     <string name="relay_error_network">SMTP connection failed</string>
-    <string name="relay_error_sensitive">Filtered because the SMS may contain credentials</string>
     <string name="relay_error_local_insert">Android could not store this SMS. The original message was not retained by the relay.</string>
     <string name="relay_error_diagnostic">%1$s (SMTP %2$s, diagnostic %3$s)</string>
     <string name="relay_error_generic">Forwarding could not complete</string>
@@ -96,7 +95,7 @@
     <string name="restore_recycled_selection_confirmation">Restore the recycled messages in the selected conversations?</string>
     <string name="relay_hide_history">Hide forwarding history</string>
     <string name="relay_mail_account">Mail settings</string>
-    <string name="relay_forward_scope">New SMS messages are forwarded automatically. Messages containing verification codes or passwords are filtered.</string>
+    <string name="relay_forward_scope">New SMS messages are sent in full, including verification codes and passwords. Use an inbox only you can access.</string>
     <string name="relay_delivery_hint">If an accepted email is missing, check the recipient address and spam folder.</string>
     <string name="relay_latest_sms">Latest SMS · %1$s\n%2$s</string>
     <string name="relay_test_accepted">Search the inbox and spam folder for “短信测试”.</string>
