@@ -5,7 +5,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import kotlinx.coroutines.flow.Flow
 
 data class QueuedForward(val id: String, val generation: Int)
 
@@ -13,20 +12,6 @@ data class QueuedForward(val id: String, val generation: Int)
 interface ForwardMessageDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(message: ForwardMessageEntity): Long
-
-    @Query("""
-        SELECT * FROM forward_messages
-        WHERE status IN ('FAILED', 'UNKNOWN') OR id IN
-            (SELECT id FROM forward_messages ORDER BY receivedAtEpochMs DESC LIMIT :limit)
-        ORDER BY (status IN ('FAILED', 'UNKNOWN')) DESC, receivedAtEpochMs DESC
-    """)
-    fun observeRecent(limit: Int): Flow<List<ForwardMessageEntity>>
-
-    @Query("SELECT * FROM forward_messages WHERE id = :id LIMIT 1")
-    suspend fun getById(id: String): ForwardMessageEntity?
-
-    @Query("SELECT * FROM forward_messages WHERE id = :id LIMIT 1")
-    fun observeById(id: String): Flow<ForwardMessageEntity?>
 
     @Query("DELETE FROM forward_messages WHERE dedupeKey = :key AND status = 'LOCAL_INSERT_FAILED'")
     suspend fun clearLocalInsertFailure(key: String)
@@ -42,47 +27,60 @@ interface ForwardMessageDao {
 
     @Query("""
         UPDATE forward_messages SET status = :status, lastError = :reason,
-            body = CASE WHEN :status IN ('RETRY', 'FAILED') THEN body ELSE '' END,
+            body = CASE WHEN :status IN ('RETRY', 'FAILED', 'PAUSED') THEN body ELSE '' END,
+            sender = CASE WHEN :status = 'FILTERED' THEN '' ELSE sender END,
+            simLabel = CASE WHEN :status = 'FILTERED' THEN NULL ELSE simLabel END,
+            subscriptionId = CASE WHEN :status = 'FILTERED' THEN NULL ELSE subscriptionId END,
             sentAtEpochMs = :sentAt
         WHERE id = :id AND generation = :generation AND status = 'SENDING'
     """)
     suspend fun finishAttempt(id: String, generation: Int, status: String, reason: String?, sentAt: Long? = null)
 
     @Query("""
-        UPDATE forward_messages SET status = 'INVALIDATED', body = '', lastError = NULL
-        WHERE configVersion < :version AND status IN ('PENDING', 'RETRY', 'FAILED')
+        UPDATE forward_messages SET
+            status = CASE WHEN configVersion < :retainFrom THEN 'INVALIDATED' ELSE 'PAUSED' END,
+            body = CASE WHEN configVersion < :retainFrom THEN '' ELSE body END,
+            lastError = NULL
+        WHERE configVersion < :version AND (status IN ('PENDING', 'RETRY', 'FAILED')
+            OR (status = 'PAUSED' AND configVersion < :retainFrom))
     """)
-    suspend fun invalidateOlder(version: Long)
+    suspend fun reconcileRoutes(version: Long, retainFrom: Long)
 
     @Query("""
-        UPDATE forward_messages SET status = 'EXPIRED', body = '', sender = '', simLabel = NULL, subscriptionId = NULL
-        WHERE createdAtEpochMs < :cutoff AND status IN ('PENDING', 'RETRY', 'FAILED')
+        UPDATE forward_messages SET
+            status = CASE WHEN status = 'SENDING' THEN 'UNKNOWN' ELSE 'EXPIRED' END,
+            lastError = CASE WHEN status = 'SENDING' THEN 'SMTP_UNKNOWN' END,
+            body = '', sender = '', simLabel = NULL, subscriptionId = NULL
+        WHERE createdAtEpochMs < :cutoff AND status IN ('PENDING', 'RETRY', 'FAILED', 'PAUSED', 'SENDING')
     """)
     suspend fun expire(cutoff: Long)
 
     @Query("""
         DELETE FROM forward_messages WHERE status NOT IN ('PENDING', 'RETRY', 'SENDING')
           AND (createdAtEpochMs < :cutoff OR (
-              status NOT IN ('FAILED', 'UNKNOWN') AND id NOT IN
-                  (SELECT id FROM forward_messages ORDER BY createdAtEpochMs DESC LIMIT 250)
+              status NOT IN ('FAILED', 'UNKNOWN', 'PAUSED') AND id NOT IN
+                  (SELECT id FROM forward_messages ORDER BY createdAtEpochMs DESC, id DESC LIMIT 250)
+              AND id NOT IN (SELECT id FROM forward_messages WHERE isTest = 0
+                             ORDER BY createdAtEpochMs DESC, id DESC LIMIT 1)
           ))
     """)
     suspend fun prune(cutoff: Long)
 
     @Transaction
-    suspend fun maintain(now: Long, version: Long) {
-        invalidateOlder(version)
+    suspend fun maintain(now: Long, settings: SmtpSettings) {
+        reconcileRoutes(settings.version, settings.retainFrom)
         expire(now - ForwardRetention.PAYLOAD_MS)
         prune(now - ForwardRetention.HISTORY_MS)
     }
 
     @Query("""
         UPDATE forward_messages SET status = 'PENDING', lastError = NULL,
-            generation = generation + 1, attempts = 0
-        WHERE id = :id AND status = 'FAILED' AND configVersion = :version
+            generation = generation + 1, attempts = 0, configVersion = :version
+        WHERE id = :id AND generation = :generation AND status IN ('FAILED', 'PAUSED')
+          AND configVersion BETWEEN :retainFrom AND :version
           AND createdAtEpochMs >= :cutoff AND body != ''
     """)
-    suspend fun resetForRetry(id: String, version: Long, cutoff: Long): Int
+    suspend fun resetForRetry(id: String, generation: Int, version: Long, retainFrom: Long, cutoff: Long): Int
 }
 
 object ForwardRetention {

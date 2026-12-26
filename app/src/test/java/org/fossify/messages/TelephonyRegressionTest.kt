@@ -13,7 +13,11 @@ import org.fossify.messages.messaging.smsReceiptOutcome
 import org.fossify.messages.models.Message
 import org.fossify.messages.models.groupedWith
 import org.fossify.messages.receivers.restrictedMmsDownload
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.kxml2.io.KXmlParser
 
@@ -97,8 +101,29 @@ class TelephonyRegressionTest {
             assertEquals(valid.canonicalFile, restrictedMmsDownload(cache, valid.path))
             assertNull(restrictedMmsDownload(cache, outside.path))
             assertNull(restrictedMmsDownload(cache, unrelated.path))
-            val link = File(cache, "download.42.dat").toPath()
-            java.nio.file.Files.createSymbolicLink(link, outside.toPath())
+            assertNull(restrictedMmsDownload(cache, File(cache, "../" + outside.name).path))
+            assertNull(restrictedMmsDownload(cache, valid.name))
+            assertNull(restrictedMmsDownload(cache, File(cache, "download.43.dat").path))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mmsDownloadRejectsSymlinkToExternalFile() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val cache = File(dir, "cache").apply { mkdir() }
+            val outside = File(dir, "download.42.dat").apply { writeText("synthetic") }
+            val link = File(cache, outside.name).toPath()
+            try {
+                java.nio.file.Files.createSymbolicLink(link, outside.toPath())
+            } catch (failure: java.nio.file.FileSystemException) {
+                if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) throw failure
+                val reason = failure.reason.orEmpty()
+                if (!reason.contains("privilege", ignoreCase = true) && !reason.contains("特权")) throw failure
+                org.junit.Assume.assumeNoException("Windows denied symbolic-link creation", failure)
+            }
             assertNull(restrictedMmsDownload(cache, link.toString()))
         } finally {
             dir.deleteRecursively()

@@ -40,11 +40,12 @@ internal fun resolveMmsPeers(
 
     val sender = senders.singleOrNull() ?: return null
     val otherRecipients = recipients.filterNot { sameAddress(it, sender) }
-    if (otherRecipients.isEmpty()) return setOf(sender)
-    // A recipient in an incoming PDU could be our line. Without identifying it, we
-    // cannot tell which recipient set Android should use for the conversation.
-    if (line == null || otherRecipients.none { sameAddress(it, line) }) return null
-    return (listOf(sender) + otherRecipients.filterNot { sameAddress(it, line) }).toSet()
+    // With additional recipients, the device's own line must be identifiable.
+    return when {
+        otherRecipients.isEmpty() -> setOf(sender)
+        line == null || otherRecipients.none { sameAddress(it, line) } -> null
+        else -> (listOf(sender) + otherRecipients.filterNot { sameAddress(it, line) }).toSet()
+    }
 }
 
 internal fun List<MmsAddress>.mmsAddressesOfType(vararg types: Int): List<String> =

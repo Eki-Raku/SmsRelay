@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.view.isVisible
 import android.view.animation.PathInterpolator
 import org.fossify.messages.R
 
@@ -43,13 +44,21 @@ object RelayMotion {
     const val DIALOG_DIM_AMOUNT = 0.32f
 
     private const val ERROR_PILL_SLIDE_DP = 6f
+    private const val MIN_PRESS_SCALE = 0.95f
+    private const val STANDARD_START_X = 0.20f
+    private const val ACCELERATE_START_X = 0.30f
+    private const val EMPHASIZED_START_X = 0.05f
+    private const val EMPHASIZED_START_Y = 0.70f
+    private const val EMPHASIZED_END_X = 0.10f
     private const val MIN_REDUCED_SCALE = 0f
 
     // M3 Bezier curves (KmsMotionTokens)
-    val standardEasing: TimeInterpolator = PathInterpolator(0.20f, 0.00f, 0.00f, 1.00f)
+    val standardEasing: TimeInterpolator = PathInterpolator(STANDARD_START_X, 0.00f, 0.00f, 1.00f)
     val standardDecelerate: TimeInterpolator = PathInterpolator(0.00f, 0.00f, 0.00f, 1.00f)
-    val standardAccelerate: TimeInterpolator = PathInterpolator(0.30f, 0.00f, 1.00f, 1.00f)
-    val emphasizedDecelerate: TimeInterpolator = PathInterpolator(0.05f, 0.70f, 0.10f, 1.00f)
+    val standardAccelerate: TimeInterpolator = PathInterpolator(ACCELERATE_START_X, 0.00f, 1.00f, 1.00f)
+    val emphasizedDecelerate: TimeInterpolator = PathInterpolator(
+        EMPHASIZED_START_X, EMPHASIZED_START_Y, EMPHASIZED_END_X, 1.00f,
+    )
 
     fun isReduceMotionEnabled(context: Context): Boolean {
         val scale = runCatching {
@@ -80,7 +89,7 @@ object RelayMotion {
                 onPressProgress?.invoke(target)
                 return
             }
-            val safeScale = pressedScale.coerceIn(0.95f, 1.0f)
+            val safeScale = pressedScale.coerceIn(MIN_PRESS_SCALE, 1.0f)
             pressAnimator = ValueAnimator.ofFloat(currentProgress, target).apply {
                 this.duration = duration
                 this.interpolator = interpolator
@@ -214,7 +223,7 @@ object RelayMotion {
                 .setInterpolator(standardDecelerate)
                 .setListener(null)
                 .start()
-        } else if (view.visibility == View.VISIBLE) {
+        } else if (view.isVisible) {
             view.animate()
                 .alpha(0f)
                 .translationY(-view.context.dpF(ERROR_PILL_SLIDE_DP))

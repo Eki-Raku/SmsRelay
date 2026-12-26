@@ -123,18 +123,16 @@ class MessagingUtils(val context: Context) {
             System.currentTimeMillis(), threadId)
         val groupId = checkNotNull(groupUri.lastPathSegment?.toLongOrNull())
         val recipients = addresses.map { SmsGroupRecipient(groupId, it, scheduledId) }
-        try {
-            dao.insertSmsGroupRecipients(recipients)
-        } catch (error: Exception) {
-            runCatching { context.contentResolver.delete(groupUri, null, null) }
-            throw error
-        }
+        runCatching { dao.insertSmsGroupRecipients(recipients) }.onFailure { error ->
+            runCatching { context.contentResolver.delete(groupUri, null, null) }.onFailure(error::addSuppressed)
+        }.getOrThrow()
         dispatchGroupSms(text, subId, delivery, recipients)
     }
 
     internal fun groupRecipientsForRetry(messageId: Long): List<SmsGroupRecipient> {
         val dao = context.messagesDB
-        val recipients = dao.getSmsGroupRecipientByChild(messageId)?.let(::listOf) ?: dao.getSmsGroupRecipients(messageId)
+        val recipients = dao.getSmsGroupRecipientByChild(messageId)?.let(::listOf)
+            ?: dao.getSmsGroupRecipients(messageId)
         val expectedAddress = recipients.map { it.address }.sorted().joinToString(ADDRESS_SEPARATOR)
         return recipients.takeIf {
             it.isNotEmpty() && context.getMessageRecipientAddress(messageId) == expectedAddress
@@ -155,13 +153,18 @@ class MessagingUtils(val context: Context) {
     ) {
         val dao = context.messagesDB
         try {
-            dispatchSmsGroupRecipients(recipients, { dao.putSmsGroupRecipient(it.copy(needsProjection = true)) }) { recipient, persist ->
+            dispatchSmsGroupRecipients(
+                recipients,
+                { dao.putSmsGroupRecipient(it.copy(needsProjection = true)) },
+            ) { recipient, persist ->
                 context.requireActiveSmsSubscription(subId)
                 val threadId = context.getThreadId(recipient.address)
                 check(threadId > 0L)
                 val uri = insertSmsMessage(
                     subId, recipient.address, text, System.currentTimeMillis(), threadId,
-                    messageId = recipient.childId?.takeIf { context.getMessageRecipientAddress(it) == recipient.address },
+                    messageId = recipient.childId?.takeIf { childId ->
+                        context.getMessageRecipientAddress(childId) == recipient.address
+                    },
                 )
                 val childId = checkNotNull(uri.lastPathSegment?.toLongOrNull())
                 val prepared = recipient.copy(childId = childId, token = null, parts = "", delivery = "")
@@ -208,7 +211,8 @@ class MessagingUtils(val context: Context) {
         val message = Message(text, addresses.toTypedArray())
 
         if (attachment != null) {
-            val bytes = checkNotNull(context.contentResolver.openInputStream(attachment.getUri())).use { it.readBytes() }
+            val stream = context.contentResolver.openInputStream(attachment.getUri())
+            val bytes = checkNotNull(stream).use { it.readBytes() }
             val mimeType = if (attachment.mimetype.isPlainTextMimeType()) "application/txt" else attachment.mimetype
             val name = attachment.filename
             message.addMedia(bytes, mimeType, name, name)

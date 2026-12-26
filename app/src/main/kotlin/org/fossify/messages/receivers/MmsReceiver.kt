@@ -27,6 +27,9 @@ import org.fossify.messages.helpers.ReceiverUtils.isMessageFilteredOut
 import org.fossify.messages.helpers.refreshConversations
 import org.fossify.messages.helpers.refreshMessages
 import org.fossify.messages.models.Message
+import java.util.concurrent.ExecutionException
+
+private const val MMS_NOTIFICATION_IND = 130
 
 class MmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -44,7 +47,9 @@ class MmsReceiver : BroadcastReceiver() {
                     refreshConversations()
                     return@ensureBackgroundThread
                 }
-                val file = restrictedMmsDownload(context.cacheDir, intent.getStringExtra(MmsReceivedReceiver.EXTRA_FILE_PATH))
+                val file = restrictedMmsDownload(
+                    context.cacheDir, intent.getStringExtra(MmsReceivedReceiver.EXTRA_FILE_PATH),
+                )
                 if (file == null) {
                     DownloadManager.finishDownload(location)
                     context.showErrorToast(context.getString(R.string.couldnt_download_mms))
@@ -70,7 +75,7 @@ class MmsReceiver : BroadcastReceiver() {
             arrayOf(Telephony.Mms.MESSAGE_TYPE, Telephony.Mms.CONTENT_LOCATION, Telephony.Mms.TRANSACTION_ID),
             null, null, null,
         )?.use { row ->
-            row.moveToFirst() && row.getInt(0) == 130 && row.getString(1) == location &&
+            row.moveToFirst() && row.getInt(0) == MMS_NOTIFICATION_IND && row.getString(1) == location &&
                 row.getString(2) == transaction
         } == true
     }
@@ -127,20 +132,24 @@ class MmsReceiver : BroadcastReceiver() {
             size: Int,
             address: String
         ) {
+            val preview = mms.attachment?.attachments?.firstOrNull()
             val glideBitmap = try {
-                Glide.with(context)
-                    .asBitmap()
-                    .load(mms.attachment!!.attachments.first().getUri())
-                    .centerCrop()
-                    .into(size, size)
-                    .get()
-            } catch (e: Exception) {
+                preview?.let {
+                    Glide.with(context).asBitmap().load(it.getUri()).centerCrop().submit(size, size).get()
+                }
+            } catch (_: ExecutionException) {
+                null
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
                 null
             }
 
-
-            val senderName = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
-                context.getNameFromAddress(address, it)
+            val senderName = try {
+                context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
+                    context.getNameFromAddress(address, it)
+                }
+            } catch (_: SecurityException) {
+                address
             }
 
             context.showReceivedMessageNotification(

@@ -1,8 +1,9 @@
 package org.fossify.messages.dialogs
 
+import androidx.appcompat.content.res.AppCompatResources
 import android.view.*
 import com.raku.smsrelay.ui.M3MenuItem
-import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayDialogs
 import com.raku.smsrelay.ui.RelayTokens
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
@@ -94,14 +95,21 @@ class ManageBlockedKeywordsAdapter(
     private fun showPopupMenu(view: View, blockedKeyword: String) {
         finishActMode()
         val key = blockedKeyword.hashCode()
-        RelayUi.showM3Menu(
+        RelayDialogs.showM3Menu(
             view,
             RelayTokens.palette(activity),
             listOf(
-                M3MenuItem(activity.getString(org.fossify.commons.R.string.copy_to_clipboard), activity.getDrawable(org.fossify.commons.R.drawable.ic_copy_vector)) {
+                M3MenuItem(
+                    activity.getString(org.fossify.commons.R.string.copy_to_clipboard),
+                    AppCompatResources.getDrawable(activity, org.fossify.commons.R.drawable.ic_copy_vector),
+                ) {
                     executeItemMenuOperation(key, ::copyKeywordToClipboard)
                 },
-                M3MenuItem(activity.getString(org.fossify.commons.R.string.delete), activity.getDrawable(org.fossify.commons.R.drawable.ic_delete_vector), isDestructive = true) {
+                M3MenuItem(
+                    activity.getString(org.fossify.commons.R.string.delete),
+                    AppCompatResources.getDrawable(activity, org.fossify.commons.R.drawable.ic_delete_vector),
+                    isDestructive = true,
+                ) {
                     executeItemMenuOperation(key, ::deleteSelection)
                 },
             ),

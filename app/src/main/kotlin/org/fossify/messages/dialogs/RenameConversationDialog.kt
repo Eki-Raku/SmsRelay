@@ -2,7 +2,7 @@ package org.fossify.messages.dialogs
 
 import android.app.Activity
 import com.raku.smsrelay.ui.RelayTokens
-import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayDialogs
 import org.fossify.commons.extensions.showKeyboard
 import org.fossify.commons.extensions.toast
 import org.fossify.messages.R
@@ -24,7 +24,7 @@ class RenameConversationDialog(
             }
         }
 
-        RelayUi.showCustomDialog(
+        RelayDialogs.showCustomDialog(
             context = activity,
             palette = RelayTokens.palette(activity),
             title = activity.getString(R.string.rename_conversation),

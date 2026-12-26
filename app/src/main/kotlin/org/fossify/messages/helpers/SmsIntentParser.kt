@@ -3,8 +3,6 @@ package org.fossify.messages.helpers
 import android.content.Intent
 import android.net.Uri
 import com.google.android.mms.ContentType
-import java.io.UnsupportedEncodingException
-import java.net.URLDecoder
 
 // Base on https://cs.android.com/android/platform/superproject/main/+/main:packages/apps/Messaging/src/com/android/messaging/ui/conversation/LaunchConversationActivity.java
 object SmsIntentParser {
@@ -36,8 +34,8 @@ object SmsIntentParser {
         val extraEmail = intent.getStringExtra(Intent.EXTRA_EMAIL)
 
         val recipients = when {
-            !extraAddress.isNullOrEmpty() -> arrayOf(extraAddress)
-            !extraEmail.isNullOrEmpty() -> arrayOf(extraEmail)
+            !extraAddress.isNullOrEmpty() -> arrayOf(Uri.decode(extraAddress))
+            !extraEmail.isNullOrEmpty() -> arrayOf(Uri.decode(extraEmail))
             else -> uriRecipients.orEmpty()
         }
 
@@ -48,7 +46,7 @@ object SmsIntentParser {
 
     private fun parseRecipientsFromUri(uri: Uri?): Array<String>? {
         if (uri == null || uri.scheme !in SMS_MMS_SCHEMES) return null
-        val schemeSpecificPart = uri.schemeSpecificPart.split("?").firstOrNull() ?: return null
+        val schemeSpecificPart = Uri.decode(uri.encodedSchemeSpecificPart?.substringBefore("?")) ?: return null
         return schemeSpecificPart.replace(';', ',').split(",").toTypedArray()
     }
 
@@ -67,12 +65,9 @@ object SmsIntentParser {
 
     private fun extractBodyFromUri(uri: Uri?): String? {
         if (uri == null) return null
-        val query = uri.query ?: return null
-        val bodyParam = query.split("&").firstOrNull { it.startsWith("body=") } ?: return null
-        return try {
-            URLDecoder.decode(bodyParam.removePrefix("body="), "UTF-8")
-        } catch (e: UnsupportedEncodingException) {
-            null
-        }
+        // Split encoded fields first. A literal %26 belongs to the draft, not to the query syntax.
+        val query = uri.encodedQuery ?: return null
+        val body = query.split("&").firstOrNull { it.startsWith("body=") } ?: return null
+        return Uri.decode(body.removePrefix("body=").replace('+', ' '))
     }
 }

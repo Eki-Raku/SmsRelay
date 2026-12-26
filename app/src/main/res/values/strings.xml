@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_launcher_name">SmsRelay</string>
+    <string name="app_launcher_name" translatable="false">SmsRelay</string>
     <string name="type_a_message">Type a message…</string>
     <string name="message_not_sent_short">Message not sent</string>
     <string name="message_not_sent_touch_retry">Not sent. Touch to retry.</string>
@@ -122,8 +122,6 @@
     <string name="export_blocked_keywords">Export blocked keywords</string>
     <string name="import_blocked_keywords">Import blocked keywords</string>
     <!-- Errors -->
-    <string name="empty_destination_address">Add a recipient first</string>
-    <string name="unable_to_save_message">Couldn\'t save the message</string>
     <string name="error_service_is_unavailable">Message not sent: no service</string>
     <string name="error_radio_turned_off">Message not sent. Check airplane mode</string>
     <string name="sms_error_radio_unavailable">Message not sent: mobile connection unavailable</string>
@@ -154,7 +152,6 @@
     <string name="sms_error_access_barred">Message not sent: network access blocked</string>
     <string name="sms_sending_error_details">%1$s (S%2$d)</string>
     <string name="sms_sending_error_radio_details">%1$s (S%2$d/%3$d)</string>
-    <string name="sms_preparation_error_details">%1$s (A%2$d)</string>
     <string name="mms_error_invalid_apn">Message not sent. Check APN settings</string>
     <string name="mms_error_connection">Message not sent: couldn\'t reach carrier</string>
     <string name="mms_error_http">Message not sent: carrier request failed</string>
@@ -175,19 +172,19 @@
     <string name="faq_1_title">Why does the app require access to the internet?</string>
     <string name="faq_1_text">Sadly it is needed for sending MMS attachments. Not being able to send MMS would be a really huge disadvantage compared to other apps, so we decided to go this way.
     However, as usually, there are no ads, tracking or analytics whatsoever, the internet is used only for sending MMS.</string>
-    <string name="faq_2_title">The other end is not receiving my MMS, is there anything I can do about it?</string>
-    <string name="faq_2_text">MMS size is limited by carriers, you can try setting a smaller limit in the app settings.</string>
-    <string name="faq_3_title">Does the app support scheduled messages?</string>
-    <string name="faq_3_text">Yes, you can schedule messages to be sent in the future by long pressing the Send button and picking the desired date and time.</string>
-    <string name="faq_4_title">Why do my group message replies appear as individual texts to recipients?</string>
-    <string name="faq_4_text">You need to enable \"Send group messages as MMS\" in the app settings. This will ensure that group messages are sent as proper MMS, allowing all participants to see each other\'s replies.</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <!--
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
-    <string name="export_cached_messages_unavailable">No messages could be exported. %1$d cached messages are unavailable in the system message store.</string>
-    <string name="export_messages_with_omissions">Backup saved. %1$d cached messages could not be exported.</string>
+    <plurals name="export_cached_messages_unavailable">
+        <item quantity="one">No messages could be exported. %1$d cached message is unavailable in the system message store.</item>
+        <item quantity="other">No messages could be exported. %1$d cached messages are unavailable in the system message store.</item>
+    </plurals>
+    <plurals name="export_messages_with_omissions">
+        <item quantity="one">Backup saved. %1$d cached message could not be exported.</item>
+        <item quantity="other">Backup saved. %1$d cached messages could not be exported.</item>
+    </plurals>
     <string name="export_incomplete_document">Export failed. The incomplete backup could not be removed or emptied.</string>
 </resources>

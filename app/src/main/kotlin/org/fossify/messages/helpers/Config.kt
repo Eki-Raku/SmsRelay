@@ -1,6 +1,7 @@
 package org.fossify.messages.helpers
 
 import android.content.Context
+import androidx.core.content.edit
 import org.fossify.commons.helpers.BaseConfig
 import org.fossify.messages.extensions.getDefaultKeyboardHeight
 import org.fossify.messages.models.Conversation
@@ -70,16 +71,8 @@ class Config(context: Context) : BaseConfig(context) {
         set(pinnedConversations) = prefs.edit()
             .putStringSet(PINNED_CONVERSATIONS, pinnedConversations).apply()
 
-    fun addPinnedConversationByThreadId(threadId: Long) {
-        pinnedConversations = pinnedConversations.plus(threadId.toString())
-    }
-
     fun addPinnedConversations(conversations: List<Conversation>) {
         pinnedConversations = pinnedConversations.plus(conversations.map { it.threadId.toString() })
-    }
-
-    fun removePinnedConversationByThreadId(threadId: Long) {
-        pinnedConversations = pinnedConversations.minus(threadId.toString())
     }
 
     fun removePinnedConversations(conversations: List<Conversation>) {
@@ -153,11 +146,9 @@ class Config(context: Context) : BaseConfig(context) {
 
     var lastBlockedKeywordExportPath: String
         get() = prefs.getString(LAST_BLOCKED_KEYWORD_EXPORT_PATH, "")!!
-        set(lastBlockedNumbersExportPath) = prefs.edit()
-            .putString(LAST_BLOCKED_KEYWORD_EXPORT_PATH, lastBlockedNumbersExportPath).apply()
+        set(value) = prefs.edit { putString(LAST_BLOCKED_KEYWORD_EXPORT_PATH, value) }
 
     var keepConversationsArchived: Boolean
         get() = prefs.getBoolean(KEEP_CONVERSATIONS_ARCHIVED, false)
-        set(keepConversationsArchived) = prefs.edit()
-            .putBoolean(KEEP_CONVERSATIONS_ARCHIVED, keepConversationsArchived).apply()
+        set(value) = prefs.edit { putBoolean(KEEP_CONVERSATIONS_ARCHIVED, value) }
 }

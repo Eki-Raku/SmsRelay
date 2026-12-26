@@ -19,7 +19,6 @@ data class ParsedSms(
 )
 
 object SmsParser {
-    @android.annotation.SuppressLint("MissingPermission")
     fun parse(context: Context, intent: Intent, decodedParts: Array<SmsMessage>? = null): ParsedSms? {
         if (
             intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION &&
@@ -38,13 +37,7 @@ object SmsParser {
 
         val timestamp = parts.firstNotNullOfOrNull { it.timestampMillis.takeIf { time -> time > 0 } } ?: 0L
         val subscriptionId = subscriptionId(intent)
-        val slot = intent.getIntExtra("slot", -1).takeIf { it >= 0 }
-            ?: intent.getIntExtra("android.telephony.extra.SLOT_INDEX", -1).takeIf { it >= 0 }
-            ?: subscriptionId?.let {
-                runCatching {
-                    context.getSystemService(SubscriptionManager::class.java).getActiveSubscriptionInfo(it)?.simSlotIndex
-                }.getOrNull()?.takeIf { slotIndex -> slotIndex >= 0 }
-            }
+        val slot = simSlot(context, intent, subscriptionId)
 
         return ParsedSms(
             sender = sender,
@@ -56,6 +49,17 @@ object SmsParser {
             simLabel = slot?.let { context.getString(R.string.relay_sim_slot, it + 1) },
         )
     }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun simSlot(context: Context, intent: Intent, subscriptionId: Int?): Int? =
+        intent.getIntExtra("slot", -1).takeIf { it >= 0 }
+            ?: intent.getIntExtra("android.telephony.extra.SLOT_INDEX", -1).takeIf { it >= 0 }
+            ?: subscriptionId?.let {
+                runCatching {
+                    context.getSystemService(SubscriptionManager::class.java)
+                        .getActiveSubscriptionInfo(it)?.simSlotIndex
+                }.getOrNull()?.takeIf { slotIndex -> slotIndex >= 0 }
+            }
 
     fun subscriptionId(intent: Intent): Int? = resolveSubscriptionId(
         intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, -1),

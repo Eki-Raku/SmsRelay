@@ -36,7 +36,10 @@ internal class SupplementaryConversationIndex(private val recycled: Set<MessageI
     val unreadCounts = HashMap<Long, Int>()
     val recycledThreads = HashSet<Long>()
 
-    fun headsNeedingPreview(indexedThreads: Set<Long>, emptyOrRecycledThreads: Set<Long>): List<ProviderConversationRow> =
+    fun headsNeedingPreview(
+        indexedThreads: Set<Long>,
+        emptyOrRecycledThreads: Set<Long>,
+    ): List<ProviderConversationRow> =
         latestByThread.values.filter { it.threadId !in indexedThreads || it.threadId in emptyOrRecycledThreads }
 
     fun add(row: ProviderConversationRow) {
@@ -112,10 +115,9 @@ object SmsIntakeCoordinator {
     ): List<Conversation> {
         val result = ArrayList<Conversation>()
         for (row in latestRows) {
-            if (row.threadId <= 0L || row.threadId in existingThreadIds) continue
             val address = row.address.trim()
-            if (address.isEmpty()) continue
-            if (isBlocked(address)) continue
+            val alreadyIndexed = row.threadId <= 0L || row.threadId in existingThreadIds
+            if (alreadyIndexed || address.isEmpty() || isBlocked(address)) continue
 
             val unreadCount = unreadCounts[row.threadId] ?: 0
             val read = row.read && unreadCount == 0

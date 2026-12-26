@@ -4,7 +4,7 @@ import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.Intent
 import android.database.ContentObserver
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Handler
 import android.os.Looper
 import android.content.pm.ShortcutInfo
@@ -13,7 +13,13 @@ import android.graphics.drawable.Icon
 import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
 import android.provider.Telephony
-import android.text.TextUtils
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.appcompat.content.res.AppCompatResources
 import org.fossify.commons.dialogs.PermissionRequiredDialog
 import org.fossify.commons.extensions.adjustAlpha
@@ -29,7 +35,6 @@ import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.convertToBitmap
 import org.fossify.commons.extensions.fadeIn
-import org.fossify.commons.extensions.formatDateOrTime
 import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
@@ -66,11 +71,17 @@ import org.fossify.messages.helpers.THREAD_ID
 import org.fossify.messages.helpers.THREAD_TITLE
 import org.fossify.messages.models.Conversation
 import org.fossify.messages.models.Events
-import org.fossify.messages.models.Message
+import org.fossify.messages.extensions.MessageSearch
+import org.fossify.messages.extensions.SEARCH_LIMIT
+import org.fossify.messages.extensions.SearchPage
 import org.fossify.messages.models.SearchResult
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
+
+private const val OBSERVER_DEBOUNCE_MS = 350L
+private const val RECENT_THREAD_PREFETCH_LIMIT = 150
+private const val SEARCH_DEBOUNCE_MS = 180L
 
 class MainActivity : SimpleActivity() {
     override var isSearchBarEnabled = true
@@ -79,7 +90,7 @@ class MainActivity : SimpleActivity() {
 
     private var storedTextColor = 0
     private var storedFontSize = 0
-    private var lastSearchedText = ""
+    private var searchJob: Job? = null
     private var bus: EventBus? = null
     private var inboxPermissionSettingsOpened = false
     private val observerHandler = Handler(Looper.getMainLooper())
@@ -113,6 +124,26 @@ class MainActivity : SimpleActivity() {
         checkAndDeleteOldRecycleBinMessages()
         clearAllMessagesIfNeeded {
             loadMessages()
+        }
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        // Commons posts its focus listener during setup. Restore after that listener is registered.
+        val menu = binding.mainMenu
+        menu.post {
+            if (isFinishing || isDestroyed) return@post
+            val query = menu.findViewById<android.widget.EditText>(org.fossify.commons.R.id.top_toolbar_search)
+            if (query.text.isNotEmpty()) {
+                if (!menu.isSearchOpen) {
+                    query.clearFocus()
+                    menu.focusView()
+                }
+                binding.searchHolder.animate().cancel()
+                binding.searchHolder.beVisible()
+                binding.searchHolder.alpha = 1f
+                searchTextChanged(query.text.toString(), forceUpdate = true)
+            }
         }
     }
 
@@ -194,11 +225,13 @@ class MainActivity : SimpleActivity() {
         binding.mainMenu.setupMenu()
 
         binding.mainMenu.onSearchClosedListener = {
+            searchJob?.cancel()
             fadeOutSearch()
         }
 
         binding.mainMenu.onSearchTextChangedListener = { text ->
             if (text.isNotEmpty()) {
+                binding.searchHolder.animate().cancel()
                 if (binding.searchHolder.alpha < 1f) {
                     binding.searchHolder.fadeIn()
                 }
@@ -279,7 +312,7 @@ class MainActivity : SimpleActivity() {
                 showInboxAccessExplanation(R.string.relay_sms_permission_needed) {
                     inboxPermissionSettingsOpened = true
                     startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.parse("package:$packageName")
+                        data = "package:$packageName".toUri()
                     })
                 }
                 return@handlePermission
@@ -336,7 +369,7 @@ class MainActivity : SimpleActivity() {
 
     private fun scheduleTelephonyRefresh() {
         observerHandler.removeCallbacks(refreshRunnable)
-        observerHandler.postDelayed(refreshRunnable, 350L)
+        observerHandler.postDelayed(refreshRunnable, OBSERVER_DEBOUNCE_MS)
     }
 
     private fun getCachedConversations() {
@@ -425,7 +458,7 @@ class MainActivity : SimpleActivity() {
             }
 
             if (!config.wasInitialMessagesPreloaded) {
-                conversations.take(150).map { it.threadId }.forEach { threadId ->
+                conversations.take(RECENT_THREAD_PREFETCH_LIMIT).map { it.threadId }.forEach { threadId ->
                     val messages = getMessages(threadId, includeScheduledMessages = false)
                     messages.chunked(30).forEach { currentMessages ->
                         messagesDB.insertMessages(*currentMessages.toTypedArray())
@@ -506,6 +539,7 @@ class MainActivity : SimpleActivity() {
     }
 
     private fun fadeOutSearch() {
+        searchJob?.cancel()
         binding.searchHolder.animate()
             .alpha(0f)
             .setDuration(SHORT_ANIMATION_DURATION)
@@ -579,95 +613,55 @@ class MainActivity : SimpleActivity() {
             return
         }
 
-        lastSearchedText = text
+        searchJob?.cancel()
         binding.searchPlaceholder2.beGoneIf(text.length >= 2)
-        if (text.length >= 2) {
-            ensureBackgroundThread {
-                val searchQuery = "%$text%"
-                val messages = messagesDB.getMessagesWithText(searchQuery)
-                val conversations = conversationsDB.getConversationsWithText(searchQuery)
-                if (text == lastSearchedText) {
-                    showSearchResults(messages, conversations, text)
-                }
+        binding.searchResultsList.beGone()
+        binding.searchPlaceholder.beVisible()
+        binding.searchPlaceholder.setText(org.fossify.commons.R.string.no_items_found)
+        if (text.length < 2) return
+        binding.searchPlaceholder.setText(R.string.relay_searching)
+        searchJob = lifecycleScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            val page = try {
+                withContext(Dispatchers.IO) { MessageSearch(applicationContext, text).run() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RuntimeException) {
+                SearchPage(arrayListOf(), partial = true, limited = false)
             }
-        } else {
-            binding.searchPlaceholder.beVisible()
-            binding.searchResultsList.beGone()
+            if (binding.mainMenu.isSearchOpen || forceUpdate) showSearchResults(page, text)
         }
     }
 
-    private fun showSearchResults(
-        messages: List<Message>,
-        conversations: List<Conversation>,
-        searchedText: String,
-    ) {
-        val searchResults = ArrayList<SearchResult>()
-        conversations.forEach { conversation ->
-            val date = (conversation.date * 1000L).formatDateOrTime(
-                context = this,
-                hideTimeOnOtherDays = true,
-                showCurrentYear = true
+    private fun showSearchResults(page: SearchPage, searchedText: String) {
+        val searchResults = page.results
+        binding.searchResultsList.beVisibleIf(searchResults.isNotEmpty())
+        binding.searchPlaceholder.beVisibleIf(searchResults.isEmpty() || page.partial || page.limited)
+        binding.searchPlaceholder.text = when {
+            page.partial -> getString(R.string.relay_search_partial)
+            page.limited -> resources.getQuantityString(
+                R.plurals.relay_search_limited, SEARCH_LIMIT, SEARCH_LIMIT,
             )
-
-            val searchResult = SearchResult(
-                messageId = -1,
-                title = conversation.title,
-                snippet = conversation.phoneNumber,
-                date = date,
-                threadId = conversation.threadId,
-                photoUri = conversation.photoUri
-            )
-            searchResults.add(searchResult)
+            else -> getString(org.fossify.commons.R.string.no_items_found)
         }
 
-        messages.sortedByDescending { it.id }.forEach { message ->
-            var recipient = message.senderName
-            if (recipient.isEmpty() && message.participants.isNotEmpty()) {
-                val participantNames = message.participants.map { it.name }
-                recipient = TextUtils.join(", ", participantNames)
-            }
-
-            val date = (message.date * 1000L).formatDateOrTime(
-                context = this,
-                hideTimeOnOtherDays = true,
-                showCurrentYear = true
-            )
-
-            val searchResult = SearchResult(
-                messageId = message.id,
-                title = recipient,
-                snippet = message.body,
-                date = date,
-                threadId = message.threadId,
-                photoUri = message.senderPhotoUri,
-                isMms = message.isMMS,
-                isScheduled = message.isScheduled
-            )
-            searchResults.add(searchResult)
-        }
-
-        runOnUiThread {
-            binding.searchResultsList.beVisibleIf(searchResults.isNotEmpty())
-            binding.searchPlaceholder.beVisibleIf(searchResults.isEmpty())
-
-            val currAdapter = binding.searchResultsList.adapter
-            if (currAdapter == null) {
-                SearchResultsAdapter(this, searchResults, binding.searchResultsList, searchedText) {
-                    hideKeyboard()
-                    Intent(this, ThreadActivity::class.java).apply {
-                        putExtra(THREAD_ID, (it as SearchResult).threadId)
-                        putExtra(THREAD_TITLE, it.title)
-                        putExtra(SEARCHED_MESSAGE_ID, it.messageId)
-                        putExtra("searched_is_mms", it.isMms)
-                        putExtra("searched_is_scheduled", it.isScheduled)
-                        startActivity(this)
-                    }
-                }.apply {
-                    binding.searchResultsList.adapter = this
+        val currAdapter = binding.searchResultsList.adapter
+        if (currAdapter == null) {
+            SearchResultsAdapter(this, searchResults, binding.searchResultsList, searchedText) {
+                hideKeyboard()
+                Intent(this, ThreadActivity::class.java).apply {
+                    putExtra(THREAD_ID, (it as SearchResult).threadId)
+                    putExtra(THREAD_TITLE, it.title)
+                    putExtra(SEARCHED_MESSAGE_ID, it.messageId)
+                    putExtra("searched_is_mms", it.isMms)
+                    putExtra("searched_is_scheduled", it.isScheduled)
+                    startActivity(this)
                 }
-            } else {
-                (currAdapter as SearchResultsAdapter).updateItems(searchResults, searchedText)
+            }.apply {
+                binding.searchResultsList.adapter = this
             }
+        } else {
+            (currAdapter as SearchResultsAdapter).updateItems(searchResults, searchedText)
         }
     }
 

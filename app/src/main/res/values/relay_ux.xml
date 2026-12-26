@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Relay-specific UI ships in English and Simplified Chinese; other locales use the English fallback. -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+<resources>
     <string name="relay_ux_title">SMS forwarding</string>
     <string name="relay_ux_enable">Enable email forwarding</string>
     <string name="relay_self_delivery">Send from the receiving account</string>
@@ -43,7 +43,6 @@
     <string name="relay_ux_status_sent">Server accepted</string>
     <string name="relay_ux_status_retry">Waiting to retry</string>
     <string name="relay_ux_status_failed">Failed</string>
-    <string name="relay_legacy_not_forwarded">Not forwarded by an earlier version</string>
     <string name="relay_ux_status_unknown">Unknown status</string>
     <string name="relay_status_enabled">Enabled</string>
     <string name="relay_status_disabled">Off</string>
@@ -69,7 +68,10 @@
     <string name="relay_error_diagnostic">%1$s (SMTP %2$s, diagnostic %3$s)</string>
     <string name="relay_error_generic">Forwarding could not complete</string>
     <string name="relay_choose_sim">The saved SIM is unavailable. Choose an active SIM in the conversation.</string>
-    <string name="relay_partial_save">Saved %1$d of %2$d attachments</string>
+    <plurals name="relay_partial_save">
+        <item quantity="one">Saved %1$d of %2$d attachment</item>
+        <item quantity="other">Saved %1$d of %2$d attachments</item>
+    </plurals>
     <string name="relay_sms_permission_needed">SMS access is needed to load your inbox. Try again or enable access in system settings.</string>
     <string name="relay_sms_role_needed">Set SmsRelay as the default SMS app to use the inbox.</string>
     <string name="relay_send_permission_needed">SMS permission is needed to send. Enable it in system settings.</string>
@@ -101,4 +103,23 @@
     <string name="relay_test_accepted">Search the inbox and spam folder for “短信测试”.</string>
     <string name="relay_send_message">Send %1$s</string>
     <string name="relay_switch_sim">Choose SIM for sending</string>
+    <string name="relay_codes">Forward verification codes and passwords</string>
+    <string name="relay_filter_scope">Skip messages recognized as codes or passwords. Keyword matching may miss some messages.</string>
+    <string name="relay_only_tests">Only test emails so far</string>
+    <string name="relay_unconfigured">Not set up</string>
+    <string name="relay_previous">Previous</string>
+    <string name="relay_next">Next</string>
+    <string name="relay_page">%1$d / %2$d</string>
+    <string name="relay_filtered">Filtered</string>
+    <string name="relay_paused">Retry manually</string>
+    <string name="relay_retry_address">Queue this item again for delivery to %1$s.</string>
+    <string name="relay_save_before_retry">Enable forwarding and save your mailbox first</string>
+    <string name="relay_retry_unavailable">This item expired or changed. Check the latest status.</string>
+    <string name="relay_waiting_network">Offline. Sending will resume when connected.</string>
+    <string name="relay_searching">Searching messages…</string>
+    <string name="relay_search_partial">Some messages could not be read. Try again later.</string>
+    <plurals name="relay_search_limited">
+        <item quantity="one">Showing the latest %1$d match. Type more to narrow your search.</item>
+        <item quantity="other">Showing the latest %1$d matches. Type more to narrow your search.</item>
+    </plurals>
 </resources>

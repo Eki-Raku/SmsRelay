@@ -7,13 +7,16 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+private const val SCHEMA_VERSION_WITH_ROUTE_PAUSE = 3
+
 @Database(
     entities = [ForwardMessageEntity::class],
-    version = 3,
-    exportSchema = false,
+    version = SCHEMA_VERSION_WITH_ROUTE_PAUSE,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun forwardMessageDao(): ForwardMessageDao
+    abstract fun historyDao(): HistoryDao
 
     companion object {
         fun create(context: Context): AppDatabase = create(context, "sms-relay.db")
@@ -36,7 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+        internal val MIGRATION_2_3 = object : Migration(2, SCHEMA_VERSION_WITH_ROUTE_PAUSE) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 enableSecureDelete(db)
                 db.execSQL("ALTER TABLE forward_messages ADD COLUMN configVersion INTEGER NOT NULL DEFAULT 0")

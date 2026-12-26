@@ -7,6 +7,8 @@ import android.telephony.SmsMessage
 import com.raku.smsrelay.data.AppDatabase
 import com.raku.smsrelay.data.ForwardMessageEntity
 import com.raku.smsrelay.data.ForwardRetention
+import com.raku.smsrelay.data.HistoryRow
+import com.raku.smsrelay.data.canEnableForwarding
 import com.raku.smsrelay.data.SettingsRepository
 import com.raku.smsrelay.mail.SmtpMailClient
 import com.raku.smsrelay.mail.SmtpSettingsPolicy
@@ -56,20 +58,24 @@ class RelayRuntime private constructor(context: Context) {
     }
 
     suspend fun recoverQueue() {
-        dao.maintain(System.currentTimeMillis(), settingsRepository.settings.value.version)
+        maintainQueue()
         dao.listQueued().forEach { scheduler.enqueue(it.id, it.generation) }
     }
 
-    suspend fun invalidateOldQueue() {
-        dao.invalidateOlder(settingsRepository.settings.value.version)
+    suspend fun maintainQueue() {
+        dao.maintain(System.currentTimeMillis(), settingsRepository.settings.value)
     }
 
-    suspend fun retry(messageId: String) {
+    suspend fun retry(row: HistoryRow, confirmedVersion: Long): Boolean {
         val settings = settingsRepository.settings.value
+        if (!settings.enabled || !settings.canEnableForwarding || settings.version != confirmedVersion) return false
         val cutoff = System.currentTimeMillis() - ForwardRetention.PAYLOAD_MS
-        if (settings.enabled && dao.resetForRetry(messageId, settings.version, cutoff) == 1) {
-            dao.getById(messageId)?.let { enqueueOrRecover(it) }
+        if (dao.resetForRetry(row.id, row.generation, settings.version, settings.retainFrom, cutoff) != 1) {
+            maintainQueue()
+            return false
         }
+        database.historyDao().getById(row.id)?.let { enqueueOrRecover(it) }
+        return true
     }
 
     suspend fun queueTest(context: Context): String? {

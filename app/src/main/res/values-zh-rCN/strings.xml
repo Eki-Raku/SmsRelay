@@ -94,8 +94,6 @@
     <string name="import_sms">导入短信</string>
     <string name="import_mms">导入彩信</string>
     <string name="no_option_selected">您必须至少选择一项</string>
-    <string name="empty_destination_address">先添加一名收件人</string>
-    <string name="unable_to_save_message">无法保存消息</string>
     <string name="error_service_is_unavailable">消息未发送：无服务</string>
     <string name="error_radio_turned_off">消息未发送。检查飞行模式</string>
     <string name="invalid_short_code">无法回复此类短代码</string>
@@ -104,18 +102,11 @@
     <string name="couldnt_download_mms">无法下载彩信</string>
     <string name="faq_1_title">为什么该应用需要访问互联网？</string>
     <string name="faq_1_text">遗憾的是，发送彩信附件需要它。如果无法发送彩信，与其他应用相比将是一个巨大的劣势，所以我们决定采用这种方式。 不过，与往常一样，本应用没有广告、追踪或者分析， 互联网仅用于发送彩信。</string>
-    <string name="faq_2_title">对方收不到我的彩信，我能做些什么吗？</string>
-    <string name="faq_2_text">彩信大小受运营商限制，您可以在应用设置中尝试设置较小的限制。</string>
-    <string name="faq_3_title">本应用支持定时信息吗？</string>
-    <string name="faq_3_text">是的，您可以长按发送按钮并选择所需的日期和时间来安排将来发送的信息。</string>
     <string name="enable_custom_notifications">启用自定义通知</string>
-    <string name="app_launcher_name">SmsRelay</string>
     <string name="import_blocked_keywords">导入屏蔽关键词</string>
     <string name="keywords">关键词</string>
     <string name="export_blocked_keywords">导出屏蔽关键词</string>
     <string name="keep_conversations_archived">保持对话归档状态</string>
-    <string name="faq_4_title">为何我的群发信息对接收者来说显示为单独的短信？</string>
-    <string name="faq_4_text">您需要在应用设置中启用“将群发信息作为彩信发送”。这将确保群发信息以彩信形式发送，使所有参与者都能看到彼此的回复。</string>
     <string name="send_group_message">群发消息格式</string>
     <string name="group_message_send_description">群发彩信将回复保留在一个对话中，但可能有运营商费用。“分别发送”会给每个收信人发送一则信息。可以之后在应用设置中更改。</string>
     <string name="group_mms">群发彩信</string>
@@ -150,7 +141,6 @@
     <string name="sms_error_access_barred">未发送消息：网络访问被拦截</string>
     <string name="sms_sending_error_details">%1$s (S%2$d)</string>
     <string name="sms_sending_error_radio_details">%1$s (S%2$d/%3$d)</string>
-    <string name="sms_preparation_error_details">%1$s (A%2$d)</string>
     <string name="mms_error_invalid_apn">未发送消息。检查 APN 设置</string>
     <string name="mms_error_connection">未发送消息：联系不上运营商</string>
     <string name="mms_error_http">未发送消息：运营商请求失败</string>
@@ -163,7 +153,11 @@
     <string name="mms_error_carrier_disabled">未发送消息：运营商不允许彩信</string>
     <string name="mms_sending_error_details">%1$s (M%2$d)</string>
     <string name="mms_sending_error_http_details">%1$s (M%2$d/%3$d)</string>
-    <string name="export_cached_messages_unavailable">没有可导出的消息。系统短信库中找不到 %1$d 条缓存消息。</string>
-    <string name="export_messages_with_omissions">备份已保存，%1$d 条仅在缓存中可见的消息未导出。</string>
+    <plurals name="export_cached_messages_unavailable">
+        <item quantity="other">没有可导出的消息。系统短信库中找不到 %1$d 条缓存消息。</item>
+    </plurals>
+    <plurals name="export_messages_with_omissions">
+        <item quantity="other">备份已保存，%1$d 条仅在缓存中可见的消息未导出。</item>
+    </plurals>
     <string name="export_incomplete_document">导出失败，无法删除或清空未完成的备份。</string>
 </resources>

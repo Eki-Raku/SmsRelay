@@ -40,7 +40,7 @@ internal const val CACHED_HISTORY_PAGE =
     " (messages.is_mms < :isMms OR (messages.is_mms = :isMms AND messages.id < :id))))" +
     " ORDER BY messages.date DESC, messages.is_mms DESC, messages.id DESC LIMIT :limit"
 internal const val SEARCH_VISIBLE_MESSAGES =
-    "SELECT messages.*" + JOIN_RECYCLE_BIN + " WHERE recycle_bin_messages.id IS NULL AND body LIKE :text"
+    "SELECT messages.*" + JOIN_RECYCLE_BIN + " WHERE recycle_bin_messages.id IS NULL AND body LIKE :text ESCAPE '!'"
 internal const val CLEAR_CACHED_RECYCLED_SNIPPET =
     "UPDATE conversations SET snippet = '' WHERE thread_id IN (" +
         "SELECT messages.thread_id FROM messages JOIN recycle_bin_messages ON " + RECYCLE_BIN_IDENTITY +
@@ -165,8 +165,9 @@ interface MessagesDao {
     @Query("SELECT COUNT(*) FROM recycle_bin_messages WHERE source IN (0, 1)")
     fun getArchivedCount(): Int
 
-    @Query(SEARCH_VISIBLE_MESSAGES)
-    fun getMessagesWithText(text: String): List<Message>
+    @Query(SEARCH_VISIBLE_MESSAGES + " AND (is_scheduled = 1 OR is_mms = 0 AND :sms OR is_mms = 1 AND :mms)" +
+        " ORDER BY date DESC LIMIT :limit")
+    fun getMessagesWithText(text: String, sms: Boolean, mms: Boolean, limit: Int): List<Message>
 
     @Query("UPDATE messages SET read = 1 WHERE id = :id AND is_mms = :isMms AND is_scheduled = 0")
     fun markRead(id: Long, isMms: Boolean)

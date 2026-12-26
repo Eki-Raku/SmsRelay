@@ -3,7 +3,7 @@ package org.fossify.messages.dialogs
 import android.annotation.SuppressLint
 import android.telephony.SubscriptionInfo
 import com.raku.smsrelay.ui.RelayTokens
-import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayDialogs
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.dialogs.BasePropertiesDialog
 import org.fossify.commons.extensions.getTimeFormatWithSeconds
@@ -24,7 +24,7 @@ class MessageDetailsDialog(val activity: BaseSimpleActivity, val message: Messag
         }
         addProperty(message.getSentOrReceivedAtLabel(), message.getSentOrReceivedAt())
 
-        RelayUi.showCustomDialog(
+        RelayDialogs.showCustomDialog(
             context = activity,
             palette = RelayTokens.palette(activity),
             title = activity.getString(R.string.message_details),

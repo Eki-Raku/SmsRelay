@@ -29,42 +29,47 @@ import org.fossify.messages.models.Message
 class SmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
         val pending = goAsync()
         val appContext = context.applicationContext
 
         ensureBackgroundThread {
             try {
-                val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
-                if (parts.isEmpty()) return@ensureBackgroundThread
-
-                // this is how it has always worked, but need to revisit this.
-                val address = parts.last().originatingAddress.orEmpty()
-                if (address.isBlank()) return@ensureBackgroundThread
-                val subject = parts.last().pseudoSubject.orEmpty()
-                val status = parts.last().status
-                val body = buildString { parts.forEach { append(it.messageBody.orEmpty()) } }
-
-                if (isBlockedSms(appContext, address, body)) return@ensureBackgroundThread
-
-                val date = System.currentTimeMillis()
-                val threadId = appContext.getThreadId(address)
-                val subscriptionId = SmsParser.subscriptionId(intent) ?: -1
-
-                handleMessageSync(
-                    context = appContext,
-                    address = address,
-                    subject = subject,
-                    body = body,
-                    date = date,
-                    threadId = threadId,
-                    subscriptionId = subscriptionId,
-                    status = status
-                ) {
-                    RelayRuntime.acceptDeliveredSms(appContext, intent, parts, it)
-                }
+                processDelivery(appContext, intent)
             } finally {
                 pending.finish()
             }
+        }
+    }
+
+    internal fun processDelivery(appContext: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION || !intent.hasExtra("pdus")) return
+        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        if (parts.isNullOrEmpty()) return
+
+        val address = parts.last().originatingAddress.orEmpty()
+        if (address.isBlank()) return
+        val subject = parts.last().pseudoSubject.orEmpty()
+        val status = parts.last().status
+        val body = buildString { parts.forEach { append(it.messageBody.orEmpty()) } }
+
+        if (isBlockedSms(appContext, address, body)) return
+
+        val date = System.currentTimeMillis()
+        val threadId = appContext.getThreadId(address)
+        val subscriptionId = SmsParser.subscriptionId(intent) ?: -1
+
+        handleMessageSync(
+            context = appContext,
+            address = address,
+            subject = subject,
+            body = body,
+            date = date,
+            threadId = threadId,
+            subscriptionId = subscriptionId,
+            status = status
+        ) {
+            RelayRuntime.acceptDeliveredSms(appContext, intent, parts, it)
         }
     }
 

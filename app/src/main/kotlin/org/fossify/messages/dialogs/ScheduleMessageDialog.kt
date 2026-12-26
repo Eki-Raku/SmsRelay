@@ -10,7 +10,7 @@ import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
 import com.raku.smsrelay.ui.RelayDialogController
 import com.raku.smsrelay.ui.RelayTokens
-import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayDialogs
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.applyColorFilter
 import org.fossify.commons.extensions.getDatePickerDialogTheme
@@ -74,7 +74,7 @@ class ScheduleMessageDialog(
         }
 
         previewShown = true
-        val ctrl = RelayUi.showCustomDialog(
+        val ctrl = RelayDialogs.showCustomDialog(
             context = activity,
             palette = RelayTokens.palette(activity),
             title = activity.getString(R.string.schedule_message),

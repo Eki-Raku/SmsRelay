@@ -21,15 +21,34 @@ class DatabaseMigrationTest {
             )
         """)
         connection.exec("CREATE INDEX index_messages_thread_id_date ON messages(thread_id, date)")
-        connection.exec("CREATE TABLE recycle_bin_messages (id INTEGER NOT NULL PRIMARY KEY, deleted_ts INTEGER NOT NULL)")
+        connection.exec("""
+            CREATE TABLE recycle_bin_messages (id INTEGER NOT NULL PRIMARY KEY, deleted_ts INTEGER NOT NULL)
+        """)
+        connection.exec(
+            "CREATE TABLE drafts (thread_id INTEGER PRIMARY KEY, body TEXT NOT NULL, date INTEGER NOT NULL)",
+        )
+        connection.exec("INSERT INTO drafts VALUES (5, 'draft', 10)")
+        connection.exec("INSERT INTO messages VALUES (45,'scheduled',1,0,'[]',4,1,5,0,NULL,'','','',12,1)")
         connection.exec("INSERT INTO messages VALUES (51,'sms',1,0,'[]',1,1,5,0,NULL,'','','',12,0)")
-        connection.exec("INSERT INTO messages SELECT 0,body,type,status,participants,date,read,thread_id,is_mms,attachment,sender_phone_number,sender_name,sender_photo_uri,subscription_id,is_scheduled FROM messages")
+        connection.exec("""
+            INSERT INTO messages SELECT 0,body,type,status,participants,date,read,thread_id,is_mms,
+                attachment,sender_phone_number,sender_name,sender_photo_uri,subscription_id,is_scheduled
+            FROM messages WHERE id = 51
+        """)
         connection.exec("INSERT INTO recycle_bin_messages VALUES (51,1)")
 
         MessagesDatabase.MIGRATION_11_12.migrate(connection.asAndroidDatabase())
         assertEquals("-1", connection.scalar("SELECT source FROM recycle_bin_messages"))
         assertEquals("0", connection.scalar("SELECT count(*) FROM messages WHERE id = 0"))
         connection.exec("INSERT INTO messages VALUES (51,'mms',1,0,'[]',2,1,5,1,NULL,'','','',12,0)")
+        connection.exec("INSERT INTO sms_send_receipts VALUES (45,'receipt','[]',5)")
+        MessagesDatabase.MIGRATION_12_13.migrate(connection.asAndroidDatabase())
+        connection.exec("INSERT INTO sms_group_recipients VALUES (3,'example',45,46,'child','[]','queued',1)")
+        assertEquals("draft", connection.scalar("SELECT body FROM drafts WHERE thread_id = 5"))
+        assertEquals("scheduled", connection.scalar("SELECT body FROM messages WHERE is_scheduled = 1"))
+        assertEquals("receipt", connection.scalar("SELECT token FROM sms_send_receipts WHERE messageId = 45"))
+        assertEquals("45", connection.scalar("SELECT scheduledId FROM sms_group_recipients WHERE groupId = 3"))
+        assertEquals("-1", connection.scalar("SELECT source FROM recycle_bin_messages"))
         assertEquals("2", connection.scalar("SELECT count(*) FROM messages WHERE id = 51"))
         assertEquals("0", connection.scalar("""
             SELECT count(*) FROM messages JOIN recycle_bin_messages
@@ -56,7 +75,9 @@ class DatabaseMigrationTest {
         AppDatabase.enableSecureDelete(connection.asAndroidDatabase())
         AppDatabase.MIGRATION_2_3.migrate(connection.asAndroidDatabase())
         assertEquals("5", connection.scalar("SELECT count(*) FROM forward_messages WHERE body = '' AND sender = ''"))
-        assertEquals("0", connection.scalar("SELECT count(*) FROM forward_messages WHERE status IN ('PENDING','RETRY','SENDING')"))
+        assertEquals("0", connection.scalar("""
+            SELECT count(*) FROM forward_messages WHERE status IN ('PENDING','RETRY','SENDING')
+        """))
         assertEquals("UNKNOWN", connection.scalar("SELECT status FROM forward_messages WHERE id = 'SENDING'"))
         assertEquals("INVALIDATED", connection.scalar("SELECT status FROM forward_messages WHERE id = 'FAILED'"))
         assertEquals("0", connection.scalar("SELECT count(*) FROM forward_messages WHERE lastError = 'private detail'"))

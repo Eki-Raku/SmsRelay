@@ -141,6 +141,16 @@ private val mmsHistoryProjection = arrayOf(
     Mms._ID, Mms.DATE, Mms.READ, Mms.MESSAGE_BOX, Mms.THREAD_ID, Mms.SUBSCRIPTION_ID, Mms.STATUS,
 )
 
+private fun Context.queryHistoryBatch(
+    uri: Uri, projection: Array<String>, selection: String, args: Array<String>, order: String, batchSize: Int,
+): Cursor? = try {
+    contentResolver.query(uri, projection, selection, args, "$order LIMIT $batchSize")
+} catch (_: IllegalArgumentException) {
+    contentResolver.query(uri, projection, selection, args, order)
+} catch (_: SQLiteException) {
+    contentResolver.query(uri, projection, selection, args, order)
+}
+
 internal fun Context.getProviderHistoryPage(
     threadId: Long,
     before: ProviderHistoryCursor? = null,
@@ -151,6 +161,13 @@ internal fun Context.getProviderHistoryPage(
     val blockStatus = HashMap<String, Boolean>()
     val smsContacts = HashMap<String, NamePhoto>()
     val mmsContacts = HashMap<Int, SimpleContact>()
+
+    fun smsForRow(cursor: Cursor): Message? {
+        val number = cursor.getStringValue(Sms.ADDRESS)
+        if (number.isNullOrBlank()) return null
+        if (blockStatus.getOrPut(number) { isNumberBlocked(number, blockedNumbers) }) return null
+        return readSmsMessage(cursor, number, smsContacts)
+    }
 
     return loadProviderHistoryPage(before, limit) { source, cutoff, batchSize ->
         val isMms = source == HistorySource.MMS
@@ -163,13 +180,7 @@ internal fun Context.getProviderHistoryPage(
         val rows = ArrayList<ProviderHistoryRow>(batchSize)
 
         try {
-            val cursor = try {
-                contentResolver.query(uri, projection, selection, args, "$order LIMIT $batchSize")
-            } catch (_: IllegalArgumentException) {
-                contentResolver.query(uri, projection, selection, args, order)
-            } catch (_: SQLiteException) {
-                contentResolver.query(uri, projection, selection, args, order)
-            }
+            val cursor = queryHistoryBatch(uri, projection, selection, args, order, batchSize)
             cursor?.use {
                 while (rows.size < batchSize && it.moveToNext()) {
                     val id = it.getLongValue(Sms._ID)
@@ -177,12 +188,7 @@ internal fun Context.getProviderHistoryPage(
                     val message = when {
                         MessageIdentity(id, isMms) in recycled -> null
                         isMms -> readMmsMessage(it, mmsContacts)
-                        else -> {
-                            val number = it.getStringValue(Sms.ADDRESS)
-                            if (number.isNullOrBlank() || blockStatus.getOrPut(number) {
-                                    isNumberBlocked(number, blockedNumbers)
-                                }) null else readSmsMessage(it, number, smsContacts)
-                        }
+                        else -> smsForRow(it)
                     }
                     rows.add(ProviderHistoryRow(key, message?.takeIf { row -> row.participants.isNotEmpty() }))
                 }
@@ -214,7 +220,8 @@ internal fun Context.getCachedThreadHistoryPage(
     before: ThreadHistoryCursor.Cached? = null,
 ): ThreadHistoryPage {
     val newestFirst = messagesDB.getCachedHistoryPage(
-        threadId, recycled, before?.date ?: Long.MAX_VALUE, before?.isMms ?: 1, before?.id ?: Long.MAX_VALUE, MESSAGES_LIMIT,
+        threadId, recycled, before?.date ?: Long.MAX_VALUE, before?.isMms ?: 1,
+        before?.id ?: Long.MAX_VALUE, MESSAGES_LIMIT,
     )
     val next = newestFirst.lastOrNull()?.takeIf { newestFirst.size == MESSAGES_LIMIT }?.let {
         ThreadHistoryCursor.Cached(it.date.toLong(), if (it.isMMS) 1 else 0, it.id)
@@ -405,7 +412,9 @@ fun Context.getConversations(
             val recipientIds = cursor.getStringValue(Threads.RECIPIENT_IDS).orEmpty().split(" ")
                 .mapNotNull { it.toIntOrNull() }
             val phoneNumbers = recipientIds.map { recipientId ->
-                canonicalAddresses[recipientId] ?: addressCache.getOrPut(recipientId) { getPhoneNumberFromAddressId(recipientId) }
+                canonicalAddresses[recipientId] ?: addressCache.getOrPut(recipientId) {
+                    getPhoneNumberFromAddressId(recipientId)
+                }
             }.filter { it.isNotBlank() }
             if (phoneNumbers.isEmpty()) return@queryCursorUnsafe
             indexedThreadIds.add(id)
@@ -452,7 +461,24 @@ fun Context.getConversations(
         showErrorToast(e)
     }
 
-    val provider = loadProviderConversationIndex(threadId)
+    completeConversations(
+        threadId, conversations, indexedThreadIds, draftsByThread,
+        isBlocked = { isNumberBlocked(it, blockedNumbers) },
+        resolveContact = ::resolveContact,
+    )
+    conversations.sortByDescending { it.date }
+    return conversations
+}
+
+private fun Context.completeConversations(
+    threadId: Long?,
+    conversations: ArrayList<Conversation>,
+    indexedThreadIds: Set<Long>,
+    draftsByThread: Map<Long, Draft>,
+    isBlocked: (String) -> Boolean,
+    resolveContact: (String) -> NamePhoto,
+) {
+    val provider = loadProviderConversationIndex(threadId, conversations)
     val affectedThreadIds = provider.recycledThreads.apply {
         if (threadId == null) addAll(messagesDB.getThreadIdsWithRecycledMessages())
         else if (messagesDB.getRecycleBinEntriesForThread(threadId).isNotEmpty()) add(threadId)
@@ -463,63 +489,9 @@ fun Context.getConversations(
     val smsPreviews = loadSmsConversationPreviews(providerHeads.filter { it.key.source == HistorySource.SMS })
     val mmsPreviews = loadMmsConversationPreviews(providerHeads.filter { it.key.source == HistorySource.MMS })
 
-    for (conversation in conversations) {
-        val id = conversation.threadId
-        val unread = provider.unreadCounts[id] ?: 0
-        conversation.unreadCount = if (!conversation.read || id in affectedThreadIds) unread else 0
-        if (id in affectedThreadIds) conversation.read = unread == 0
-        if (id in needingPreview) {
-            val head = provider.latestByThread[id]
-            conversation.snippet = when (head?.key?.source) {
-                HistorySource.SMS -> smsPreviews[head.key.id]?.second.orEmpty()
-                HistorySource.MMS -> mmsPreviews[head.key.id].orEmpty()
-                null -> ""
-            }
-        }
-    }
-
-    val supplementary = HashMap<Long, SupplementarySmsRow>()
-    for (head in providerHeads) {
-        if (head.threadId in indexedThreadIds) continue
-        val id = head.key.id
-        val isMms = head.key.source == HistorySource.MMS
-        val (address, body) = if (isMms) {
-            val address = if (head.messageType == Mms.MESSAGE_BOX_SENT || head.messageType == Mms.MESSAGE_BOX_FAILED) {
-                getMmsRecipientAddress(id)
-            } else {
-                getMMSSender(id)
-            }
-            address to mmsPreviews[id].orEmpty()
-        } else {
-            smsPreviews[id] ?: continue
-        }
-        if (address.isNotBlank()) {
-            supplementary[head.threadId] = SupplementarySmsRow(
-                head.threadId, address, body, head.key.millis / 1_000, head.read, isMms,
-            )
-        }
-    }
-
-    val cacheCandidates = (threadId?.let { listOf(it) } ?: messagesDB.getCachedThreadIds())
-        .filter { it > 0 && it !in indexedThreadIds }
-    for (batch in cacheCandidates.chunked(CONVERSATION_QUERY_BATCH)) {
-        for (row in messagesDB.getLatestCachedConversationMessages(batch)) {
-            val previous = supplementary[row.threadId]
-            if (previous != null && row.date <= SmsIntakeCoordinator.normalizeTelephonySeconds(previous.rawDate)) continue
-            val address = row.senderPhoneNumber.ifBlank {
-                row.participants?.firstOrNull()?.phoneNumbers?.firstOrNull()?.normalizedNumber.orEmpty()
-            }
-            if (address.isNotBlank()) {
-                supplementary[row.threadId] = SupplementarySmsRow(
-                    row.threadId, address, row.body, row.date.toLong(), row.read, row.isMms,
-                )
-            }
-        }
-        for (unread in messagesDB.getCachedUnreadCounts(batch)) {
-            val count = provider.unreadCounts[unread.threadId] ?: 0
-            provider.unreadCounts[unread.threadId] = maxOf(count, unread.count)
-        }
-    }
+    updatePreviews(conversations, provider, affectedThreadIds, needingPreview, smsPreviews, mmsPreviews)
+    val supplementary = missingPreviews(providerHeads, indexedThreadIds, smsPreviews, mmsPreviews)
+    mergeCachedPreviews(threadId, indexedThreadIds, supplementary, provider)
 
     // Resolve membership only for missing summaries. Use the same evidence as the compose flow.
     val summaries = supplementary.values.map { row ->
@@ -534,31 +506,142 @@ fun Context.getConversations(
             latestRows = summaries,
             unreadCounts = provider.unreadCounts,
             draftsByThread = draftsByThread,
-            isBlocked = { address -> blockedCache.getOrPut(address) { isNumberBlocked(address, blockedNumbers) } },
+            isBlocked = { address -> blockedCache.getOrPut(address) { isBlocked(address) } },
             resolveTitle = { resolveContact(it).name },
             resolvePhotoUri = { resolveContact(it).photoUri.orEmpty() },
         ),
     )
-    conversations.sortByDescending { it.date }
-    return conversations
 }
 
+private fun updatePreviews(
+    conversations: List<Conversation>,
+    provider: SupplementaryConversationIndex,
+    affectedThreadIds: Set<Long>,
+    needingPreview: Set<Long>,
+    smsPreviews: Map<Long, Pair<String, String>>,
+    mmsPreviews: Map<Long, String>,
+) {
+    for (conversation in conversations) {
+        val id = conversation.threadId
+        val unread = provider.unreadCounts[id] ?: 0
+        conversation.unreadCount = if (!conversation.read || id in affectedThreadIds) unread else 0
+        if (id in affectedThreadIds) conversation.read = unread == 0
+        if (id in needingPreview) {
+            val head = provider.latestByThread[id]
+            conversation.snippet = when (head?.key?.source) {
+                HistorySource.SMS -> smsPreviews[head.key.id]?.second.orEmpty()
+                HistorySource.MMS -> mmsPreviews[head.key.id].orEmpty()
+                null -> ""
+            }
+        }
+    }
+}
+
+private fun Context.missingPreviews(
+    providerHeads: List<ProviderConversationRow>,
+    indexedThreadIds: Set<Long>,
+    smsPreviews: Map<Long, Pair<String, String>>,
+    mmsPreviews: Map<Long, String>,
+): MutableMap<Long, SupplementarySmsRow> {
+    val supplementary = HashMap<Long, SupplementarySmsRow>()
+    for (head in providerHeads) {
+        if (head.threadId in indexedThreadIds) continue
+        val id = head.key.id
+        val isMms = head.key.source == HistorySource.MMS
+        val (address, body) = if (isMms) {
+            val address = if (head.messageType == Mms.MESSAGE_BOX_SENT || head.messageType == Mms.MESSAGE_BOX_FAILED) {
+                getMmsRecipientAddress(id)
+            } else {
+                getMMSSender(id)
+            }
+            address to mmsPreviews[id].orEmpty()
+        } else {
+            smsPreviews[id] ?: ("" to "")
+        }
+        if (address.isNotBlank()) {
+            supplementary[head.threadId] = SupplementarySmsRow(
+                head.threadId, address, body, head.key.millis / 1_000, head.read, isMms,
+            )
+        }
+    }
+    return supplementary
+}
+
+private fun Context.mergeCachedPreviews(
+    threadId: Long?,
+    indexedThreadIds: Set<Long>,
+    supplementary: MutableMap<Long, SupplementarySmsRow>,
+    provider: SupplementaryConversationIndex,
+) {
+    val cacheCandidates = (threadId?.let { listOf(it) } ?: messagesDB.getCachedThreadIds())
+        .filter { it > 0 && it !in indexedThreadIds }
+    for (batch in cacheCandidates.chunked(CONVERSATION_QUERY_BATCH)) {
+        for (row in messagesDB.getLatestCachedConversationMessages(batch)) {
+            val previous = supplementary[row.threadId]
+            val previousDate = previous?.let { SmsIntakeCoordinator.normalizeTelephonySeconds(it.rawDate) }
+            if (previousDate != null && row.date <= previousDate) continue
+            val address = row.senderPhoneNumber.ifBlank {
+                row.participants?.firstOrNull()?.phoneNumbers?.firstOrNull()?.normalizedNumber.orEmpty()
+            }
+            if (address.isNotBlank()) {
+                supplementary[row.threadId] = SupplementarySmsRow(
+                    row.threadId, address, row.body, row.date.toLong(), row.read, row.isMms,
+                )
+            }
+        }
+        for (unread in messagesDB.getCachedUnreadCounts(batch)) {
+            val count = provider.unreadCounts[unread.threadId] ?: 0
+            provider.unreadCounts[unread.threadId] = maxOf(count, unread.count)
+        }
+    }
+}
+
+private const val CONTACT_SUFFIX_DIGITS = 9
+private const val RECENT_MMS_SAMPLE = 5
+private const val RECENT_SMS_SAMPLE = 10
 private const val CONVERSATION_QUERY_BATCH = 100
 
-private fun Context.loadProviderConversationIndex(threadId: Long?): SupplementaryConversationIndex {
+private fun Context.loadProviderConversationIndex(
+    threadId: Long?,
+    conversations: List<Conversation>,
+): SupplementaryConversationIndex {
     val recycled = messagesDB.getRecycleBinEntries().mapTo(HashSet()) { MessageIdentity(it.id, it.source == 1) }
+    val selection = summarySelection(threadId, conversations, recycled.isNotEmpty())
+    // Rebuild from scratch if an OEM rejects the exclusion. Never double-count a partially read cursor.
+    if (selection?.excludesComplete == true) {
+        try {
+            return readProviderIndex(recycled, selection)
+        } catch (_: IllegalArgumentException) {
+            // Retry without the optional predicate.
+        } catch (_: SQLiteException) {
+            // Some providers limit SQL expressions or bound arguments.
+        }
+        return readProviderIndex(recycled, null)
+    }
+    return readProviderIndex(recycled, selection)
+}
+
+private fun Context.readProviderIndex(
+    recycled: Set<MessageIdentity>,
+    selection: SummarySelection?,
+): SupplementaryConversationIndex {
     val index = SupplementaryConversationIndex(recycled)
-    val selection = threadId?.let { "${Sms.THREAD_ID} = ?" }
-    val args = threadId?.let { arrayOf(it.toString()) }
     for (source in HistorySource.entries) {
         val isMms = source == HistorySource.MMS
         val typeColumn = if (isMms) Mms.MESSAGE_BOX else Sms.TYPE
         val inboxType = if (isMms) Mms.MESSAGE_BOX_INBOX else Sms.MESSAGE_TYPE_INBOX
         val projection = arrayOf(Sms._ID, Sms.THREAD_ID, Sms.DATE, Sms.READ, typeColumn)
-        queryCursor(if (isMms) Mms.CONTENT_URI else Sms.CONTENT_URI, projection, selection, args, showErrors = false) { cursor ->
+        val uri = if (isMms) Mms.CONTENT_URI else Sms.CONTENT_URI
+        val addRow = { cursor: Cursor ->
             val key = ProviderHistoryKey(source, cursor.getLongValue(Sms.DATE), cursor.getLongValue(Sms._ID))
             val type = cursor.getIntValue(typeColumn)
-            index.add(ProviderConversationRow(cursor.getLongValue(Sms.THREAD_ID), key, cursor.getIntValue(Sms.READ) == 1, type == inboxType, type))
+            val thread = cursor.getLongValue(Sms.THREAD_ID)
+            index.add(ProviderConversationRow(thread, key, cursor.getIntValue(Sms.READ) == 1, type == inboxType, type))
+        }
+        if (selection?.excludesComplete == true) {
+            queryCursorUnsafe(uri, projection, selection.sql, selection.args, callback = addRow)
+        } else {
+            queryCursor(uri, projection, selection?.sql, selection?.args, showErrors = false) { addRow(it) }
         }
     }
     return index
@@ -572,7 +655,8 @@ private fun Context.loadSmsConversationPreviews(rows: List<ProviderConversationR
         val args = batch.map { it.key.id.toString() }.toTypedArray()
         queryCursor(Sms.CONTENT_URI, projection, "${Sms._ID} IN ($placeholders)", args, showErrors = false) { cursor ->
             previews[cursor.getLongValue(Sms._ID)] =
-                cursor.getStringValue(Sms.ADDRESS).orEmpty() to cursor.getStringValue(Sms.BODY).orEmpty().take(MAX_MESSAGE_LENGTH)
+                cursor.getStringValue(Sms.ADDRESS).orEmpty() to
+                    cursor.getStringValue(Sms.BODY).orEmpty().take(MAX_MESSAGE_LENGTH)
         }
     }
     return previews
@@ -587,7 +671,8 @@ private fun Context.loadMmsConversationPreviews(rows: List<ProviderConversationR
         val args = batch.map { it.key.id.toString() }.toTypedArray()
         val selection = "${Mms.Part.CONTENT_TYPE} = 'text/plain' AND ${Mms.Part.MSG_ID} IN ($placeholders)"
         queryCursor(uri, projection, selection, args, "${Mms._ID} ASC", showErrors = false) { cursor ->
-            previews[cursor.getLongValue(Mms.Part.MSG_ID)] = cursor.getStringValue(Mms.Part.TEXT).orEmpty().take(MAX_MESSAGE_LENGTH)
+            previews[cursor.getLongValue(Mms.Part.MSG_ID)] =
+                cursor.getStringValue(Mms.Part.TEXT).orEmpty().take(MAX_MESSAGE_LENGTH)
         }
     }
     return previews
@@ -606,17 +691,22 @@ private fun Context.loadCanonicalAddresses(): Map<Int, String> {
 private fun Context.getMmsRecipientAddress(msgId: Long): String {
     val uri = "${Mms.CONTENT_URI}/$msgId/addr".toUri()
     val projection = arrayOf(Mms.Addr.ADDRESS, Mms.Addr.TYPE)
-    try {
-        contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-            while (cursor.moveToNext()) {
-                val type = cursor.getIntValue(Mms.Addr.TYPE)
-                val addr = cursor.getStringValue(Mms.Addr.ADDRESS).trim()
-                if (addr.isNotEmpty() && addr != "insert-address-token" && type != PduHeaders.FROM) {
-                    return addr
-                }
-            }
-        }
-    } catch (_: Exception) {
+    return try {
+        contentResolver.query(uri, projection, null, null, null)?.use { it.firstMmsRecipient() }.orEmpty()
+    } catch (_: SQLiteException) {
+        ""
+    } catch (_: SecurityException) {
+        ""
+    } catch (_: IllegalArgumentException) {
+        ""
+    }
+}
+
+private fun Cursor.firstMmsRecipient(): String {
+    while (moveToNext()) {
+        val type = getIntValue(Mms.Addr.TYPE)
+        val address = getStringValue(Mms.Addr.ADDRESS).trim()
+        if (address.isNotEmpty() && address != "insert-address-token" && type != PduHeaders.FROM) return address
     }
     return ""
 }
@@ -635,8 +725,8 @@ private fun Context.loadBatchContactIndex(): Map<String, NamePhoto>? {
         val digits = rawNumber.filter { it.isDigit() }
         if (digits.isNotEmpty()) {
             index.putIfAbsent(digits, entry)
-            if (digits.length >= 9) {
-                index.putIfAbsent(digits.takeLast(9), entry)
+            if (digits.length >= CONTACT_SUFFIX_DIGITS) {
+                index.putIfAbsent(digits.takeLast(CONTACT_SUFFIX_DIGITS), entry)
             }
         }
     }
@@ -648,8 +738,8 @@ private fun lookupContactFromIndex(index: Map<String, NamePhoto>, address: Strin
     val digits = address.filter { it.isDigit() }
     if (digits.isNotEmpty()) {
         index[digits]?.let { return it }
-        if (digits.length >= 9) {
-            index[digits.takeLast(9)]?.let { return it }
+        if (digits.length >= CONTACT_SUFFIX_DIGITS) {
+            index[digits.takeLast(CONTACT_SUFFIX_DIGITS)]?.let { return it }
         }
     }
     return null
@@ -896,33 +986,16 @@ internal fun Context.resolveThreadRecipients(threadId: Long): Set<String>? = run
     val completeIndex = indexed.isNotEmpty() && indexed.size == recipientIds.size
     val expectedGroup = conversationsDB.getConversationWithThreadId(threadId)?.isGroupConversation == true
     val sameAddress = mmsAddressMatcher(activeSmsSubscriptionIds()?.singleOrNull())
-    val evidence = mutableListOf<Set<String>?>()
-    val selection = "${Sms.THREAD_ID} = ?"
-    val args = arrayOf(threadId.toString())
-    checkNotNull(contentResolver.query(
-        Mms.CONTENT_URI.buildUpon().appendQueryParameter("limit", "5").build(),
-        arrayOf(Mms._ID, Mms.MESSAGE_BOX, Mms.SUBSCRIPTION_ID), selection, args, "${Mms.DATE} DESC",
-    )).use { cursor ->
-        while (cursor.position < 4 && cursor.moveToNext()) {
-            evidence.add(resolveProviderMmsRecipients(cursor.getLong(0), cursor.getInt(1), cursor.getInt(2)))
-        }
-    }
+    val evidence = recentRecipientEvidence(threadId, includeSms = !completeIndex)
     if (completeIndex) {
         // A populated OEM index can still omit group members. Confirm it against
         // recent MMS envelopes before using it as the send target.
         if (expectedGroup && indexed.size < 2) return null
-        return indexed.takeIf { evidence.all { peers -> peers != null && sameThreadRecipients(it, peers, sameAddress) } }
-    }
-
-    checkNotNull(contentResolver.query(
-        Sms.CONTENT_URI.buildUpon().appendQueryParameter("limit", "10").build(),
-        arrayOf(Sms.ADDRESS), selection, args, "${Sms.DATE} DESC",
-    )).use { cursor ->
-        while (cursor.position < 9 && cursor.moveToNext()) {
-            evidence.add(cursor.getString(0)?.split(ADDRESS_SEPARATOR)?.map(String::trim)
-                ?.takeIf { numbers -> numbers.none(String::isBlank) }?.toSet())
+        return indexed.takeIf { addresses ->
+            evidence.all { peers -> peers != null && sameThreadRecipients(addresses, peers, sameAddress) }
         }
     }
+
     val peers = consistentThreadRecipients(evidence, expectedGroup || recipientIds.size > 1, sameAddress)
         ?: return null
     if (peers.size < recipientIds.size || indexed.any { index -> peers.none { sameAddress(index, it) } }) {
@@ -930,6 +1003,31 @@ internal fun Context.resolveThreadRecipients(threadId: Long): Set<String>? = run
     }
     peers
 }.getOrNull()
+
+private fun Context.recentRecipientEvidence(threadId: Long, includeSms: Boolean): List<Set<String>?> {
+    val evidence = mutableListOf<Set<String>?>()
+    val selection = "${Sms.THREAD_ID} = ?"
+    val args = arrayOf(threadId.toString())
+    checkNotNull(contentResolver.query(
+        Mms.CONTENT_URI.buildUpon().appendQueryParameter("limit", RECENT_MMS_SAMPLE.toString()).build(),
+        arrayOf(Mms._ID, Mms.MESSAGE_BOX, Mms.SUBSCRIPTION_ID), selection, args, "${Mms.DATE} DESC",
+    )).use { cursor ->
+        while (cursor.position + 1 < RECENT_MMS_SAMPLE && cursor.moveToNext()) {
+            evidence.add(resolveProviderMmsRecipients(cursor.getLong(0), cursor.getInt(1), cursor.getInt(2)))
+        }
+    }
+    if (!includeSms) return evidence
+    checkNotNull(contentResolver.query(
+        Sms.CONTENT_URI.buildUpon().appendQueryParameter("limit", RECENT_SMS_SAMPLE.toString()).build(),
+        arrayOf(Sms.ADDRESS), selection, args, "${Sms.DATE} DESC",
+    )).use { cursor ->
+        while (cursor.position + 1 < RECENT_SMS_SAMPLE && cursor.moveToNext()) {
+            evidence.add(cursor.getString(0)?.split(ADDRESS_SEPARATOR)?.map(String::trim)
+                ?.takeIf { numbers -> numbers.none(String::isBlank) }?.toSet())
+        }
+    }
+    return evidence
+}
 
 internal fun consistentThreadRecipients(
     evidence: List<Set<String>?>,

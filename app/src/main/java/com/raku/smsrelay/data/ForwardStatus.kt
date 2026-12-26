@@ -8,6 +8,8 @@ object ForwardStatus {
     const val FAILED = "FAILED"
     const val LOCAL_INSERT_FAILED = "LOCAL_INSERT_FAILED"
     const val UNKNOWN = "UNKNOWN"
+    const val PAUSED = "PAUSED"
+    const val FILTERED = "FILTERED"
     const val INVALIDATED = "INVALIDATED"
     const val EXPIRED = "EXPIRED"
 }

@@ -80,8 +80,6 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
-                        android:ellipsize="end"
-                        android:maxLines="2"
                         android:text="@string/relay_hero_subtitle"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -100,7 +98,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:importantForAccessibility="no"
-                    android:text="›"
+                    android:text="@string/relay_chevron"
                     android:textSize="22sp" />
             </LinearLayout>
 
@@ -120,6 +118,7 @@
                 <androidx.constraintlayout.widget.ConstraintLayout
                     android:id="@+id/settings_color_customization_holder"
                     style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:minHeight="48dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
@@ -168,11 +167,6 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_language_holder"
                     style="@style/SettingsHolderTextViewStyle"
@@ -196,14 +190,10 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_change_date_time_format_holder"
                     style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:minHeight="48dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
@@ -216,14 +206,10 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_manage_blocked_numbers_holder"
                     style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:minHeight="48dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
@@ -236,14 +222,10 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_manage_blocked_keywords_holder"
                     style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:minHeight="48dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
@@ -255,11 +237,6 @@
                         android:text="@string/manage_blocked_keywords" />
 
                 </RelativeLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
 
                 <RelativeLayout
                     android:id="@+id/settings_font_size_holder"
@@ -301,6 +278,7 @@
                 <RelativeLayout
                     android:id="@+id/settings_customize_notifications_holder"
                     style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:minHeight="48dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
@@ -312,11 +290,6 @@
                         android:text="@string/customize_notifications" />
 
                 </RelativeLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
 
                 <RelativeLayout
                     android:id="@+id/settings_lock_screen_visibility_holder"
@@ -370,11 +343,6 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_use_simple_characters_holder"
                     style="@style/SettingsHolderSwitchStyle"
@@ -389,11 +357,6 @@
                         android:text="@string/use_simple_characters" />
 
                 </RelativeLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
 
                 <RelativeLayout
                     android:id="@+id/settings_send_on_enter_holder"
@@ -410,11 +373,6 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_enable_delivery_reports_holder"
                     style="@style/SettingsHolderSwitchStyle"
@@ -429,11 +387,6 @@
                         android:text="@string/enable_delivery_reports" />
 
                 </RelativeLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
 
                 <RelativeLayout
                     android:id="@+id/settings_send_long_message_mms_holder"
@@ -450,11 +403,6 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_send_group_message_mms_holder"
                     style="@style/SettingsHolderSwitchStyle"
@@ -469,11 +417,6 @@
                         android:text="@string/group_message_mms" />
 
                 </RelativeLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
 
                 <RelativeLayout
                     android:id="@+id/settings_mms_file_size_limit_holder"
@@ -556,12 +499,6 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:id="@+id/settings_empty_recycle_bin_divider"
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_empty_recycle_bin_holder"
                     style="@style/SettingsHolderTextViewStyle"
@@ -631,6 +568,7 @@
                 <RelativeLayout
                     android:id="@+id/settings_export_messages_holder"
                     style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:minHeight="48dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
@@ -643,14 +581,10 @@
 
                 </RelativeLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1px"
-                    android:layout_marginStart="16dp" />
-
                 <RelativeLayout
                     android:id="@+id/settings_import_messages_holder"
                     style="@style/SettingsHolderTextViewOneLinerStyle"
+                    android:minHeight="48dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 

@@ -52,21 +52,21 @@ internal class MessagesBackupJson(private val output: OutputStream) {
         write(JsonObject(fields).toString().dropLast(1))
         if (openData == null) {
             write(",\"data\":null}")
-        } else {
-            if (part.contentType.startsWith("text/", ignoreCase = true)) write(",\"dataEncoding\":\"base64\"")
-            write(",\"data\":\"")
-            // Closing the encoder emits the final Base64 block. Keep the JSON stream open.
-            val dataOutput = object : FilterOutputStream(output) {
-                override fun write(bytes: ByteArray, offset: Int, length: Int) = out.write(bytes, offset, length)
-                override fun close() = Unit
-            }
-            openData().use { source ->
-                Base64.getEncoder().wrap(dataOutput).use { encoded ->
-                    if (source.copyTo(encoded) == 0L) throw IOException("Empty MMS attachment")
-                }
-            }
-            write("\"}")
+            return
         }
+        if (part.contentType.startsWith("text/", ignoreCase = true)) write(",\"dataEncoding\":\"base64\"")
+        write(",\"data\":\"")
+        // Closing the encoder emits the final Base64 block. Keep the JSON stream open.
+        val dataOutput = object : FilterOutputStream(output) {
+            override fun write(bytes: ByteArray, offset: Int, length: Int) = out.write(bytes, offset, length)
+            override fun close() = Unit
+        }
+        openData().use { source ->
+            Base64.getEncoder().wrap(dataOutput).use { encoded ->
+                if (source.copyTo(encoded) == 0L) throw IOException("Empty MMS attachment")
+            }
+        }
+        write("\"}")
     }
 
     fun finish() {
@@ -87,24 +87,15 @@ internal fun writeBackupDocument(
     write: (OutputStream) -> BackupExportResult,
     discard: () -> Unit,
 ): BackupExportResult {
-    val result = try {
-        open().use(write)
-    } catch (error: Exception) {
-        try {
-            discard()
-        } catch (cleanup: Exception) {
-            throw BackupDocumentCleanupException(cleanup).apply { addSuppressed(error) }
-        }
-        throw error
-    }
-    if (result.exported == 0L) {
-        try {
-            discard()
-        } catch (cleanup: Exception) {
-            throw BackupDocumentCleanupException(cleanup)
+    val result = runCatching { open().use(write) }
+    if (result.isFailure || result.getOrThrow().exported == 0L) {
+        runCatching(discard).onFailure { cleanup ->
+            val failure = BackupDocumentCleanupException(cleanup)
+            result.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
         }
     }
-    return result
+    return result.getOrThrow()
 }
 
-internal class BackupDocumentCleanupException(cause: Exception) : IOException(cause)
+internal class BackupDocumentCleanupException(cause: Throwable) : IOException(cause)

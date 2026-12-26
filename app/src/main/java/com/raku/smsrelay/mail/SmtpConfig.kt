@@ -16,16 +16,20 @@ object SmtpConfig {
         return normalized.takeIf { it.endsWith("@qq.com") }
     }
 
+    private const val MAX_ADDRESS_LENGTH = 254
+    private const val MAX_LOCAL_LENGTH = 64
+    private val localPart = Regex("""[a-z0-9!#$%&'*+/=?^_{}|~\x60-]+(?:\.[a-z0-9!#$%&'*+/=?^_{}|~\x60-]+)*""")
+    private val domainLabel = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+    // One unquoted SMTP mailbox. Neither display names nor address lists are supported.
     fun normalizeRecipientEmail(value: String): String? {
-        val normalized = value.trim().lowercase(Locale.ROOT)
-        val atIndex = normalized.indexOf('@')
-        return normalized.takeIf {
-            it.length in 3..254 &&
-                atIndex in 1 until it.lastIndex &&
-                atIndex == it.lastIndexOf('@') &&
-                it.substring(atIndex + 1).contains('.') &&
-                it.none(Char::isWhitespace) &&
-                it.none { character -> character in charArrayOf(',', ';', '<', '>') }
+        val address = value.trim().lowercase(Locale.ROOT)
+        val local = address.substringBefore('@')
+        val labels = address.substringAfter('@', "").split('.')
+        return address.takeIf {
+            address.length <= MAX_ADDRESS_LENGTH && local.length <= MAX_LOCAL_LENGTH &&
+                localPart.matches(local) && labels.size > 1 && labels.all(domainLabel::matches) &&
+                labels.last().any(Char::isLetter)
         }
     }
 }

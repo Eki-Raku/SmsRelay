@@ -30,7 +30,9 @@ class MessagesBackupTest {
     fun cacheComparisonUsesSourceAndOnlyCountsVisibleProviderMissingRows() {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
             db.createStatement().use { sql ->
-                sql.execute("CREATE TABLE messages (id INTEGER, is_mms INTEGER, is_scheduled INTEGER, thread_id INTEGER)")
+                sql.execute(
+                    "CREATE TABLE messages (id INTEGER, is_mms INTEGER, is_scheduled INTEGER, thread_id INTEGER)",
+                )
                 sql.execute("CREATE TABLE recycle_bin_messages (id INTEGER, source INTEGER)")
                 sql.execute("INSERT INTO messages VALUES (1,0,0,1),(2,0,0,2),(5,0,0,3),(2,1,0,4),(7,0,1,3),(8,0,0,0)")
                 sql.execute("INSERT INTO recycle_bin_messages VALUES (2,1)")
@@ -38,26 +40,7 @@ class MessagesBackupTest {
                 sql.execute("INSERT INTO sms VALUES (2,2),(1,1),(4,4)")
                 sql.execute("CREATE TABLE threads (_id INTEGER)")
                 sql.execute("INSERT INTO threads VALUES (1)")
-                db.prepareStatement(CACHED_BACKUP_MESSAGES).use { cacheQuery ->
-                    cacheQuery.setInt(1, 0)
-                    cacheQuery.executeQuery().use { cached ->
-                        val comparison = CachedBackupMessages { if (cached.next()) cached.getLong(1) else null }
-                        val output = ByteArrayOutputStream()
-                        val json = MessagesBackupJson(output)
-                        sql.executeQuery("SELECT _id FROM sms ORDER BY _id").use { provider ->
-                            while (provider.next()) {
-                                val id = provider.getLong(1)
-                                comparison.seeProviderMessage(id)
-                                json.writeSms(sms(body = "message $id"))
-                            }
-                        }
-                        json.finish()
-                        assertEquals(1L, comparison.finish())
-                        assertEquals(listOf("message 1", "message 2", "message 4"), decode(output).map { (it as SmsBackup).body })
-                    }
-                    cacheQuery.setInt(1, 1)
-                    cacheQuery.executeQuery().use { assertFalse(it.next()) }
-                }
+                checkVisibleRows(db, sql)
             }
         }
     }
@@ -171,37 +154,13 @@ class MessagesBackupTest {
         for (stripsSim in listOf(false, true)) {
             DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
                 db.createStatement().use {
-                    it.execute("CREATE TABLE sms (_id INTEGER PRIMARY KEY, date INTEGER, address TEXT, type INTEGER, body TEXT COLLATE NOCASE, sub_id INTEGER)")
+                    it.execute(
+                        "CREATE TABLE sms (_id INTEGER PRIMARY KEY, date INTEGER, address TEXT, type INTEGER, " +
+                        "body TEXT COLLATE NOCASE, sub_id INTEGER)",
+                    )
                 }
-                fun restore(): Int {
-                    val claimed = BackupRows()
-                    var inserted = 0
-                    for (entry in entries) {
-                        val (sql, args) = entry.smsBackupIdentity()
-                        val found = db.prepareStatement("SELECT _id, sub_id FROM sms WHERE $sql ORDER BY _id").use { query ->
-                            args.forEachIndexed { i, value -> query.setString(i + 1, value) }
-                            query.executeQuery().use { rows ->
-                                claimed.claimMatching(entry.subscriptionId, sequence {
-                                    while (rows.next()) yield(BackupRow(rows.getLong(1), rows.getLong(2)))
-                                })
-                            }
-                        }
-                        if (found != null) continue
-                        db.prepareStatement("INSERT INTO sms VALUES (?,?,?,?,?,?)").use { write ->
-                            write.setLong(1, (++inserted).toLong())
-                            write.setLong(2, entry.date)
-                            write.setString(3, entry.address)
-                            write.setInt(4, entry.type)
-                            write.setString(5, entry.body)
-                            write.setLong(6, if (stripsSim) -1 else entry.subscriptionId)
-                            write.executeUpdate()
-                        }
-                        claimed.created(inserted.toLong())
-                    }
-                    return inserted
-                }
-                assertEquals(4, restore())
-                assertEquals(0, restore())
+                assertEquals(4, restore(db, entries, stripsSim))
+                assertEquals(0, restore(db, entries, stripsSim))
             }
         }
     }
@@ -231,7 +190,10 @@ class MessagesBackupTest {
         assertNull(resolveMmsPeers(Mms.MESSAGE_BOX_INBOX, group, "+15550000099"))
         assertEquals(expected, resolveMmsPeers(Mms.MESSAGE_BOX_INBOX, group, own.address))
         assertEquals(setOf(senderNumber), resolveMmsPeers(Mms.MESSAGE_BOX_INBOX, listOf(sender, own), own.address))
-        assertEquals(setOf(senderNumber, other.address), resolveMmsPeers(Mms.MESSAGE_BOX_INBOX, listOf(sender, own, other), own.address))
+        assertEquals(
+            setOf(senderNumber, other.address),
+            resolveMmsPeers(Mms.MESSAGE_BOX_INBOX, listOf(sender, own, other), own.address),
+        )
         assertEquals(
             expected,
             indexedMmsPeers(Mms.MESSAGE_BOX_INBOX, group, expected.toList(), String::equals),
@@ -243,7 +205,8 @@ class MessagesBackupTest {
 
     @Test
     fun oldJsonAndXmlKeepOptionalFieldsAndNewMmsParts() {
-        val oldJson = """[{"backupType":"SMS","address":"100","body":"text","date":42,"date_sent":7,"locked":0,"read":1,"status":-1,"type":1}]"""
+        val oldJson = """[{"backupType":"SMS","address":"100","body":"text",""" +
+            """"date":42,"date_sent":7,"locked":0,"read":1,"status":-1,"type":1}]"""
         val old = decode(ByteArrayOutputStream().apply { write(oldJson.toByteArray()) }).single() as SmsBackup
         assertEquals(-1L, old.subscriptionId)
         assertEquals(7L, old.dateSent)
@@ -295,4 +258,62 @@ class MessagesBackupTest {
         messageBox = Mms.MESSAGE_BOX_INBOX, read = 1, readReport = 0, seen = 1, textOnly = 0,
         addresses = emptyList(), parts = emptyList(), peers = peers,
     )
+
+    private fun exportSmsRows(sql: java.sql.Statement, comparison: CachedBackupMessages, json: MessagesBackupJson) {
+        sql.executeQuery("SELECT _id FROM sms ORDER BY _id").use { provider ->
+            while (provider.next()) {
+                val id = provider.getLong(1)
+                comparison.seeProviderMessage(id)
+                json.writeSms(sms(body = "message $id"))
+            }
+        }
+    }
+
+    private fun checkVisibleRows(db: java.sql.Connection, sql: java.sql.Statement) {
+        db.prepareStatement(CACHED_BACKUP_MESSAGES).use { cacheQuery ->
+            cacheQuery.setInt(1, 0)
+            cacheQuery.executeQuery().use { cached ->
+                val comparison = CachedBackupMessages { if (cached.next()) cached.getLong(1) else null }
+                val output = ByteArrayOutputStream()
+                val json = MessagesBackupJson(output)
+                exportSmsRows(sql, comparison, json)
+                json.finish()
+                assertEquals(1L, comparison.finish())
+                assertEquals(
+                    listOf("message 1", "message 2", "message 4"), decode(output).map { (it as SmsBackup).body },
+                )
+            }
+            cacheQuery.setInt(1, 1)
+            cacheQuery.executeQuery().use { assertFalse(it.next()) }
+        }
+    }
+
+    private fun restore(db: java.sql.Connection, entries: List<SmsBackup>, stripsSim: Boolean): Int {
+        val claimed = BackupRows()
+        var inserted = 0
+        for (entry in entries) {
+            val (sql, args) = entry.smsBackupIdentity()
+            val select = "SELECT _id, sub_id FROM sms WHERE $sql ORDER BY _id"
+            val found = db.prepareStatement(select).use { query ->
+                args.forEachIndexed { i, value -> query.setString(i + 1, value) }
+                query.executeQuery().use { rows ->
+                    claimed.claimMatching(entry.subscriptionId, sequence {
+                        while (rows.next()) yield(BackupRow(rows.getLong(1), rows.getLong(2)))
+                    })
+                }
+            }
+            if (found != null) continue
+            db.prepareStatement("INSERT INTO sms VALUES (?,?,?,?,?,?)").use { write ->
+                write.setLong(1, (++inserted).toLong())
+                write.setLong(2, entry.date)
+                write.setString(3, entry.address)
+                write.setInt(4, entry.type)
+                write.setString(5, entry.body)
+                write.setLong(6, if (stripsSim) -1 else entry.subscriptionId)
+                write.executeUpdate()
+            }
+            claimed.created(inserted.toLong())
+        }
+        return inserted
+    }
 }

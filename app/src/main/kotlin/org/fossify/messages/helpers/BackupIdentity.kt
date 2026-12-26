@@ -41,7 +41,8 @@ internal class BackupRows {
                 claimed += id
                 return id
             }
-            if (fallback == null && wanted != stored && (wanted == null || stored == null) && sameMessage(id)) {
+            val missingLine = (wanted == null) != (stored == null)
+            if (fallback == null && missingLine && sameMessage(id)) {
                 fallback = id
             }
         }

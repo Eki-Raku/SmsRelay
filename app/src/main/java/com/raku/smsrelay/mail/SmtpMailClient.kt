@@ -19,6 +19,11 @@ import java.util.Date
 import java.util.Properties
 import java.util.UUID
 
+private const val FIRST_TEMPORARY_CODE = 400
+private const val FIRST_PERMANENT_CODE = 500
+private const val LAST_PERMANENT_CODE = 599
+internal val SMTP_ERROR_CODES = FIRST_TEMPORARY_CODE..LAST_PERMANENT_CODE
+
 sealed interface MailSendResult {
     data object Success : MailSendResult
     data object Invalidated : MailSendResult
@@ -38,24 +43,27 @@ class SmtpMailClient internal constructor(
 
         var sending = false
         return try {
-            val mimeMessage = createMimeMessage(
-                session = session,
-                senderEmail = config.senderEmail,
-                recipientEmail = config.recipientEmail,
-                envelope = envelope,
-            )
-            if (!maySubmit()) return MailSendResult.Invalidated
-            transport = transportFactory(session)
-            transport.connect(SmtpConfig.HOST, SmtpConfig.PORT, config.senderEmail, config.authorizationCode)
-            if (!maySubmit()) return MailSendResult.Invalidated
-            sending = true
-            transport.sendMessage(mimeMessage, mimeMessage.allRecipients)
-            MailSendResult.Success
-        } catch (error: Exception) {
-            val mayHaveBeenAccepted = (transport as? SmtpSubmissionTransport)?.dataCompletionStarted ?: sending
-            // Angus retains the numeric AUTH reply on the transport instead of the exception.
-            val connectReplyCode = if (sending) null else (transport as? SMTPTransport)?.lastReturnCode
-            classifyFailure(error, mayHaveBeenAccepted, connectReplyCode)
+            runCatching {
+                val mimeMessage = createMimeMessage(
+                    session = session,
+                    senderEmail = config.senderEmail,
+                    recipientEmail = config.recipientEmail,
+                    envelope = envelope,
+                )
+                if (!maySubmit()) return MailSendResult.Invalidated
+                transport = transportFactory(session)
+                transport.connect(SmtpConfig.HOST, SmtpConfig.PORT, config.senderEmail, config.authorizationCode)
+                if (!maySubmit()) return MailSendResult.Invalidated
+                sending = true
+                transport.sendMessage(mimeMessage, mimeMessage.allRecipients)
+                MailSendResult.Success
+            }.getOrElse { error ->
+                if (error !is Exception || error is java.util.concurrent.CancellationException) throw error
+                val mayHaveBeenAccepted = (transport as? SmtpSubmissionTransport)?.dataCompletionStarted ?: sending
+                // Angus retains the numeric AUTH reply on the transport instead of the exception.
+                val connectReplyCode = if (sending) null else (transport as? SMTPTransport)?.lastReturnCode
+                classifyFailure(error, mayHaveBeenAccepted, connectReplyCode)
+            }
         } finally {
             runCatching { transport?.close() }
         }
@@ -98,24 +106,21 @@ class SmtpMailClient internal constructor(
     ): MailSendResult {
         val chain = throwableChain(error)
         val authentication = chain.any { it is AuthenticationFailedException }
-        val responseCode = chain.firstNotNullOfOrNull { throwable ->
-            when (throwable) {
-                is SMTPAddressFailedException -> throwable.returnCode
-                is SMTPSenderFailedException -> throwable.returnCode
-                is SMTPSendFailedException -> throwable.returnCode
-                else -> null
-            }?.takeIf { it in 400..599 }
-        } ?: connectReplyCode?.takeIf { authentication && it in 400..599 }
-        val possiblyAccepted = chain.filterIsInstance<jakarta.mail.SendFailedException>()
-            .any { !it.validSentAddresses.isNullOrEmpty() }
+        val responseCode = chain.firstNotNullOfOrNull(::replyCode)
+            ?: connectReplyCode?.takeIf { authentication && it in SMTP_ERROR_CODES }
+        val uncertain = mayHaveBeenAccepted && (responseCode == null || hasAcceptedRecipients(chain))
         val category = when {
-            mayHaveBeenAccepted && (possiblyAccepted || responseCode == null) -> "SMTP_UNKNOWN"
-            responseCode in 400..499 -> "SMTP_TEMPORARY"
+            uncertain -> "SMTP_UNKNOWN"
+            responseCode in FIRST_TEMPORARY_CODE until FIRST_PERMANENT_CODE -> "SMTP_TEMPORARY"
             authentication -> "SMTP_AUTH"
-            responseCode in 500..599 -> "SMTP_REJECTED"
+            responseCode in FIRST_PERMANENT_CODE..LAST_PERMANENT_CODE -> "SMTP_REJECTED"
             chain.any { it is IOException } -> "SMTP_NETWORK"
             else -> "SMTP_TEMPORARY"
         }
+        return classifiedResult(category, responseCode)
+    }
+
+    private fun classifiedResult(category: String, responseCode: Int?): MailSendResult {
         val reason = "$category:${responseCode ?: 0}:${UUID.randomUUID()}"
         Log.w(TAG, reason)
         return when (category) {
@@ -124,6 +129,16 @@ class SmtpMailClient internal constructor(
             else -> MailSendResult.Retryable(reason)
         }
     }
+
+    private fun hasAcceptedRecipients(chain: List<Throwable>): Boolean =
+        chain.filterIsInstance<jakarta.mail.SendFailedException>().any { !it.validSentAddresses.isNullOrEmpty() }
+
+    private fun replyCode(error: Throwable): Int? = when (error) {
+        is SMTPAddressFailedException -> error.returnCode
+        is SMTPSenderFailedException -> error.returnCode
+        is SMTPSendFailedException -> error.returnCode
+        else -> null
+    }?.takeIf { it in SMTP_ERROR_CODES }
 
     private fun throwableChain(root: Throwable): List<Throwable> {
         val result = mutableListOf<Throwable>()

@@ -1,1 +1,6 @@
-<resources><string name="relay_settings">短信转发</string></resources>
+<resources>
+    <string name="relay_settings">短信转发</string>
+    <string name="notification_channel_failures">转发异常</string>
+    <string name="notification_failure_title">请检查短信转发状态</string>
+    <string name="notification_failure_body">点此查看转发记录和投递详情。</string>
+</resources>

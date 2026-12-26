@@ -40,6 +40,11 @@ internal val SmsGroupRecipient.outcome: GroupRecipientOutcome
 internal val SmsGroupRecipient.retryable: Boolean
     get() = outcome == GroupRecipientOutcome.READY || outcome == GroupRecipientOutcome.FAILED
 
+private const val LAST_FAILURE_STATUS = 0x7f
+
+private fun SmsGroupRecipient.fullyDelivered() =
+    outcome == GroupRecipientOutcome.SENT && delivery.isNotEmpty() && delivery.all { it == 'S' }
+
 internal data class GroupSmsStatus(val type: Int, val status: Int)
 
 internal fun groupSmsStatus(recipients: List<SmsGroupRecipient>): GroupSmsStatus {
@@ -51,8 +56,7 @@ internal fun groupSmsStatus(recipients: List<SmsGroupRecipient>): GroupSmsStatus
     }
     val status = when {
         recipients.any { 'F' in it.delivery } -> Sms.STATUS_FAILED
-        recipients.all { it.outcome == GroupRecipientOutcome.SENT && it.delivery.isNotEmpty() && it.delivery.all { part -> part == 'S' } } ->
-            Sms.STATUS_COMPLETE
+        recipients.all { it.fullyDelivered() } -> Sms.STATUS_COMPLETE
         recipients.any { it.delivery.isNotEmpty() } -> Sms.STATUS_PENDING
         else -> Sms.STATUS_NONE
     }
@@ -68,7 +72,7 @@ internal fun SmsGroupRecipient.withDeliveryPart(token: String?, part: Int, statu
     if (this.token == null || this.token != token || delivery.getOrNull(part) != '?') return this
     val result = when {
         status == Sms.STATUS_COMPLETE -> "S"
-        status in Sms.STATUS_FAILED..0x7f -> "F"
+        status in Sms.STATUS_FAILED..LAST_FAILURE_STATUS -> "F"
         else -> return this
     }
     return copy(delivery = delivery.replaceRange(part, part + 1, result), needsProjection = true)
@@ -81,15 +85,16 @@ internal fun dispatchSmsGroupRecipients(
 ) {
     for (recipient in recipients.filter { it.retryable }) {
         var current = recipient
-        try {
+        runCatching {
             submit(recipient) { update ->
                 save(update)
                 current = update
             }
-        } catch (error: Exception) {
+        }.onFailure { error ->
+            if (error !is Exception || error is java.util.concurrent.CancellationException) throw error
             // A pending attempt may already be with the radio. Only definitive pre-submit
             // failures allow another attempt without a carrier receipt.
-            val cause = if (error is SmsException) error.exception else error
+            val cause = (error as? SmsException)?.exception ?: error
             if (current.outcome != GroupRecipientOutcome.WAITING ||
                 cause is SecurityException || cause is IllegalArgumentException) {
                 save(current.copy(token = null, parts = null, delivery = ""))

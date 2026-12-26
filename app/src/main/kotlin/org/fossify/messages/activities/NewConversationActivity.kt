@@ -1,7 +1,6 @@
 package org.fossify.messages.activities
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -38,15 +37,13 @@ import org.fossify.messages.databinding.ItemSuggestedContactBinding
 import org.fossify.messages.extensions.getSuggestedContacts
 import org.fossify.messages.extensions.getThreadId
 import org.fossify.messages.helpers.SmsIntentParser
-import org.fossify.messages.helpers.THREAD_ATTACHMENT_URI
-import org.fossify.messages.helpers.THREAD_ATTACHMENT_URIS
 import org.fossify.messages.helpers.THREAD_ID
 import org.fossify.messages.helpers.THREAD_NUMBER
 import org.fossify.messages.helpers.THREAD_RECIPIENTS_SELECTED
 import org.fossify.messages.helpers.THREAD_TEXT
 import org.fossify.messages.helpers.THREAD_TITLE
+import org.fossify.messages.helpers.copySharedAttachmentsTo
 import org.fossify.messages.messaging.isShortCodeWithLetters
-import java.net.URLDecoder
 import java.util.Locale
 
 class NewConversationActivity : SimpleActivity() {
@@ -152,7 +149,7 @@ class NewConversationActivity : SimpleActivity() {
         if (result != null && (result.first.isNotEmpty() || result.second.isNotEmpty())) {
             val (body, recipients) = result
             launchThreadActivity(
-                phoneNumber = URLDecoder.decode(recipients.replace("+", "%2b").trim()),
+                phoneNumber = recipients.trim(),
                 name = "",
                 body = body
             )
@@ -287,17 +284,7 @@ class NewConversationActivity : SimpleActivity() {
             putExtra(THREAD_NUMBER, number)
             putExtra(THREAD_RECIPIENTS_SELECTED, true)
 
-            if (intent.action == Intent.ACTION_SEND && intent.extras?.containsKey(Intent.EXTRA_STREAM) == true) {
-                val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                putExtra(THREAD_ATTACHMENT_URI, uri?.toString())
-            } else if (intent.action == Intent.ACTION_SEND_MULTIPLE && intent.extras?.containsKey(
-                    Intent.EXTRA_STREAM
-                ) == true
-            ) {
-                val uris = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-                putExtra(THREAD_ATTACHMENT_URIS, uris)
-            }
-
+            intent.copySharedAttachmentsTo(this)
             startActivity(this)
         }
     }

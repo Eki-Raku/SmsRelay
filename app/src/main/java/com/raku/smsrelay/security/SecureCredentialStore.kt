@@ -17,14 +17,15 @@ class SecureCredentialStore(context: Context) {
         get() = preferences.getString(KEY_AUTHORIZATION_CODE, null)
 
     fun clearLegacy() {
-        check(preferences.edit().remove(KEY_AUTHORIZATION_CODE).commit())
+        val removal = preferences.edit().remove(KEY_AUTHORIZATION_CODE)
+        check(removal.commit()) { "Could not clear the migrated credential" }
     }
 
     fun read(encoded: String?): CredentialRead {
         if (encoded == null) return CredentialRead.Missing
         return try {
             val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-            require(bytes.size >= IV_LENGTH_BYTES + TAG_LENGTH_BITS / 8)
+            require(bytes.size >= IV_LENGTH_BYTES + TAG_LENGTH_BITS / Byte.SIZE_BITS)
             val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
             val key = keyStore.getKey(KEY_ALIAS, null) as? SecretKey ?: return CredentialRead.Damaged
             val iv = bytes.copyOfRange(0, IV_LENGTH_BYTES)

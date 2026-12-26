@@ -50,7 +50,8 @@ class ProviderHistoryTest {
             fun readBatch(source: HistorySource, cutoff: HistoryCutoff?, batchSize: Int): List<ProviderHistoryRow> {
                 scans.add(source to cutoff)
                 val (where, args) = cutoff?.selection("raw_date", "id") ?: ("1 = 1" to emptyList())
-                val query = "SELECT raw_date, id FROM provider_rows WHERE source = ? AND $where ORDER BY raw_date DESC, id DESC LIMIT ?"
+                val query = "SELECT raw_date, id FROM provider_rows WHERE source = ? AND $where " +
+                    "ORDER BY raw_date DESC, id DESC LIMIT ?"
                 return db.prepareStatement(query).use { statement ->
                     statement.setInt(1, source.ordinal)
                     args.forEachIndexed { index, value -> statement.setLong(index + 2, value.toLong()) }
@@ -110,7 +111,8 @@ class ProviderHistoryTest {
             ProviderHistoryRow(key, if (id == 6L) null else key.message())
         }
         fun page(before: ProviderHistoryCursor?) = loadProviderHistoryPage(before, 4) { source, cutoff, limit ->
-            if (source == HistorySource.MMS) emptyList() else rows.filter { cutoff?.isAfter(it.key) != false }.take(limit)
+            if (source == HistorySource.MMS) emptyList() else
+                rows.filter { cutoff?.isAfter(it.key) != false }.take(limit)
         }
         val first = page(null)
         assertEquals(listOf(3L, 4L, 5L, 7L), first.messages.map { it.id })

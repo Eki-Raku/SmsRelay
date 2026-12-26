@@ -134,7 +134,8 @@ abstract class BaseConversationsAdapter(
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
-        com.raku.smsrelay.ui.RelayMotion.resetInteractivePress(ItemConversationBinding.bind(holder.itemView).conversationFrame)
+        val frame = ItemConversationBinding.bind(holder.itemView).conversationFrame
+        com.raku.smsrelay.ui.RelayMotion.resetInteractivePress(frame)
         if (!activity.isDestroyed && !activity.isFinishing) {
             val itemView = ItemConversationBinding.bind(holder.itemView)
             Glide.with(activity).clear(itemView.conversationImage)
@@ -148,12 +149,19 @@ abstract class BaseConversationsAdapter(
         }
     }
 
+    private fun Conversation.titleStyle() = when {
+        !read && isScheduled -> Typeface.BOLD_ITALIC
+        !read -> Typeface.BOLD
+        isScheduled -> Typeface.ITALIC
+        else -> Typeface.NORMAL
+    }
+
     private fun setupView(view: View, conversation: Conversation) {
         ItemConversationBinding.bind(view).apply {
             val palette = com.raku.smsrelay.ui.RelayTokens.palette(activity)
             val selected = selectedKeys.contains(selectionKey(conversation.threadId))
             // conversationFrame is the root. Keep the ripple above the selection fill.
-            root.foreground = com.raku.smsrelay.ui.RelayDrawables.insetRowRipple(activity, palette)
+            root.foreground = com.raku.smsrelay.ui.RelayDrawables.insetRowRipple(palette)
             root.setBackgroundColor(if (selected) palette.secondaryContainer else android.graphics.Color.TRANSPARENT)
             root.isSelected = selected
 
@@ -175,31 +183,20 @@ abstract class BaseConversationsAdapter(
 
             conversationBodyShort.apply {
                 text = smsDraft ?: conversation.snippet
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.875f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * PREVIEW_FONT_RATIO)
             }
 
             conversationDate.apply {
                 text = formatConversationTimestamp(conversation)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.75f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * DATE_FONT_RATIO)
             }
 
             val isUnread = !conversation.read
-            val titleStyle = when {
-                isUnread && conversation.isScheduled -> Typeface.BOLD_ITALIC
-                isUnread -> Typeface.BOLD
-                conversation.isScheduled -> Typeface.ITALIC
-                else -> Typeface.NORMAL
-            }
-            val bodyStyle = when {
-                isUnread && conversation.isScheduled -> Typeface.BOLD_ITALIC
-                isUnread -> Typeface.BOLD
-                conversation.isScheduled -> Typeface.ITALIC
-                else -> Typeface.NORMAL
-            }
+            val titleStyle = conversation.titleStyle()
             val customTypeface = FontHelper.getTypeface(activity)
             conversationAddress.setTypeface(customTypeface, titleStyle)
             conversationAddress.setTextColor(palette.label)
-            conversationBodyShort.setTypeface(customTypeface, bodyStyle)
+            conversationBodyShort.setTypeface(customTypeface, titleStyle)
             conversationBodyShort.setTextColor(if (isUnread) palette.label else palette.onSurfaceVariant)
             conversationBodyShort.alpha = 1f
             conversationDate.setTypeface(customTypeface, if (isUnread) Typeface.BOLD else Typeface.NORMAL)
@@ -271,6 +268,8 @@ abstract class BaseConversationsAdapter(
     }
 
     companion object {
+        private const val PREVIEW_FONT_RATIO = 0.875f
+        private const val DATE_FONT_RATIO = 0.75f
         private const val MAX_UNREAD_BADGE_COUNT = 99
     }
 }

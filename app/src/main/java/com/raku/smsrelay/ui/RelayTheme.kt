@@ -1,9 +1,11 @@
 package com.raku.smsrelay.ui
 
 import android.app.Activity
+import androidx.core.view.forEach
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
@@ -31,6 +33,8 @@ import org.fossify.messages.databinding.ActivitySettingsBinding
 object RelayTheme {
     private const val SECTION_TOP_DP = 20f
     private const val SECTION_BOTTOM_DP = 8f
+    private const val NARROW_WIDTH_DP = 360
+    private const val LARGE_TEXT_SCALE = 1.3f
     private const val CARD_SIDE_MARGIN_DP = 16f
     private const val HEADER_PAD_H_DP = 20f
     private const val SWITCH_ROW_PAD_END_DP = 12f
@@ -60,7 +64,7 @@ object RelayTheme {
         rootBackground?.setBackgroundColor(
             if (groupedSurface) palette.groupSurface else palette.surface,
         )
-        appBar.background = RelayDrawables.toolbarSurface(activity, palette)
+        appBar.background = RelayDrawables.toolbarSurface(palette)
         appBar.elevation = 0f
         appBar.stateListAnimator = null
 
@@ -69,8 +73,8 @@ object RelayTheme {
         toolbar.setSubtitleTextColor(palette.onSurfaceVariant)
         toolbar.navigationIcon?.mutate()?.setTint(palette.label)
         toolbar.overflowIcon?.mutate()?.setTint(palette.label)
-        for (i in 0 until toolbar.menu.size()) {
-            toolbar.menu.getItem(i)?.icon?.mutate()?.setTint(palette.label)
+        toolbar.menu.forEach { item ->
+            item.icon?.mutate()?.setTint(palette.label)
         }
         return palette
     }
@@ -137,7 +141,7 @@ object RelayTheme {
         }
 
         val scale = RelayTokens.fontScale(activity)
-        applyFontScaleToViewTree(binding.settingsHolder, scale)
+        RelayViewStyling.applyFontScaleToViewTree(binding.settingsHolder, scale)
     }
 
     /**
@@ -216,9 +220,135 @@ object RelayTheme {
         return m3Switch
     }
 
+    fun updateRelayHeroStatus(activity: Activity, binding: ActivitySettingsBinding) {
+        val palette = RelayTokens.palette(activity)
+        val enabled = runCatching {
+            RelayRuntime.get(activity).settingsRepository.settings.value.enabled
+        }.getOrDefault(false)
+        val statusText = activity.getString(
+            if (enabled) R.string.relay_status_enabled else R.string.relay_status_disabled,
+        )
+        val accent = if (enabled) palette.success else palette.neutral
+        RelayUi.styleStatusPill(binding.relaySettingsStatusPill, statusText, accent)
+    }
+
+    private fun styleRelayHeroCard(
+        activity: Activity,
+        binding: ActivitySettingsBinding,
+        palette: RelayPalette,
+    ) {
+        binding.relaySettings.apply {
+            background = RelayDrawables.insetGroupCard(activity, palette)
+            clipToOutline = true
+            elevation = 0f
+            foreground = RelayDrawables.insetRowRipple(palette)
+            RelayMotion.attachInteractivePress(this, RelayMotion.SCALE_PILL_PRESS)
+        }
+        binding.relaySettingsIconBadge.imageTintList = ColorStateList.valueOf(palette.onPrimaryContainer)
+        binding.relaySettingsIconBadge.background = RelayDrawables.flatCapsule(
+            activity,
+            palette.primaryContainer,
+            RelayTokens.RADIUS_SUB_CARD_DP,
+        )
+        binding.relaySettingsTitle.setTextColor(palette.label)
+        binding.relaySettingsTitle.setTag(R.id.tag_base_text_size_sp, RelayTokens.TEXT_HEADLINE_SP)
+        binding.relaySettingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, RelayTokens.TEXT_HEADLINE_SP)
+        binding.relaySettingsSubtitle.setTextColor(palette.onSurfaceVariant)
+        binding.relaySettingsSubtitle.setTag(R.id.tag_base_text_size_sp, RelayTokens.TEXT_CAPTION_1_SP)
+        binding.relaySettingsSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, RelayTokens.TEXT_CAPTION_1_SP)
+        binding.relaySettingsChevron.setTextColor(palette.hintColor)
+        val config = activity.resources.configuration
+        val largeText = config.fontScale * RelayTokens.fontScale(activity) >= LARGE_TEXT_SCALE
+        if (config.screenWidthDp < NARROW_WIDTH_DP || largeText) {
+            val details = binding.relaySettingsTitle.parent as LinearLayout
+            val status = binding.relaySettingsStatusPill
+            if (status.parent != details) {
+                binding.relaySettings.removeView(status)
+                val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+                details.addView(status, LinearLayout.LayoutParams(wrap, wrap).apply {
+                    topMargin = activity.dp(RelayTokens.SPACE_SM_DP)
+                })
+            }
+        }
+        updateRelayHeroStatus(activity, binding)
+    }
+
+    private fun styleCardRows(activity: Activity, card: LinearLayout, palette: RelayPalette) {
+        val vPad = activity.dp(RelayTokens.SPACE_MD_DP)
+        val hPad = activity.dp(HEADER_PAD_H_DP)
+        card.dividerDrawable = GradientDrawable().apply {
+            setColor(palette.outlineVariant)
+            setSize(1, 1)
+        }
+        card.dividerPadding = activity.dp(CARD_SIDE_MARGIN_DP)
+        card.showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+        for (i in 0 until card.childCount) {
+            val child = card.getChildAt(i)
+            if (child is ViewGroup) {
+                child.minimumHeight = activity.dp(RelayTokens.ROW_MIN_HEIGHT_DP)
+                val legacySwitch = findFirstSwitch(child)
+                if (legacySwitch != null) {
+                    upgradeLegacySwitchHolder(activity, child, legacySwitch, palette)
+                } else {
+                    child.setPadding(hPad, vPad, hPad, vPad)
+                }
+                child.background = RelayDrawables.insetRowRipple(palette)
+            }
+        }
+    }
+
+    private fun findFirstSwitch(group: ViewGroup): CompoundButton? {
+        for (i in 0 until group.childCount) {
+            val c = group.getChildAt(i)
+            if (c is CompoundButton) return c
+        }
+        return null
+    }
+
+    /**
+     * Styles a FloatingActionButton (M3 16dp squircle, tonal/primary fill, high-contrast onPrimary
+     * tint & ripple) or a generic floating circular action button.
+     */
+    fun styleFloatingButton(view: View, color: Int, sizeDp: Float = 56f, elevationDp: Float = 3f) {
+        val palette = RelayTokens.palette(view.context)
+        val fillColor = if (color == 0) palette.secondaryContainer else color
+        val onColor = if (color == 0) {
+            palette.onSecondaryContainer
+        } else {
+            RelayTokens.onColorFor(color, palette)
+        }
+        if (view is FloatingActionButton) {
+            val cornerPx = view.context.dpF(RelayTokens.RADIUS_FAB_DP)
+            view.backgroundTintList = ColorStateList.valueOf(fillColor)
+            view.imageTintList = ColorStateList.valueOf(onColor)
+            view.rippleColor = ColorUtils.setAlphaComponent(onColor, FAB_RIPPLE_ALPHA)
+            view.shapeAppearanceModel = view.shapeAppearanceModel
+                .toBuilder()
+                .setAllCornerSizes(cornerPx)
+                .build()
+            view.compatElevation = if (palette.isDark) 0f else view.context.dpF(elevationDp)
+            return
+        }
+        val radius = sizeDp / 2f
+        view.background = if (color == 0) {
+            RelayControlDrawables.tonalButton(view.context, palette, radius)
+        } else {
+            RelayControlDrawables.prominentButtonSurface(view.context, color, radius)
+        }
+        view.elevation = if (palette.isDark) 0f else view.context.dpF(elevationDp)
+        RelayMotion.attachInteractivePress(view, RelayMotion.SCALE_PILL_PRESS)
+        if (view is TextView) {
+            view.setTextColor(onColor)
+        }
+    }
+}
+
+internal object RelayViewStyling {
+    private const val MIN_FONT_SCALE = 0.5f
+
     /**
      * Upgrades legacy checkboxes and EditTexts inside custom Fossify dialog layouts
-     * onto M3 controls when hosted inside `RelayUi.showCustomDialog`.
+     * onto M3 controls when hosted inside `RelayDialogs.showCustomDialog`.
      */
     fun styleDialogContentTree(context: Context, root: View, palette: RelayPalette) {
         val scale = RelayTokens.fontScale(context)
@@ -233,7 +363,7 @@ object RelayTheme {
                 is EditText -> {
                     view.setTextColor(palette.label)
                     view.setHintTextColor(palette.hintColor)
-                    view.background = RelayDrawables.textFieldContainer(
+                    view.background = RelayControlDrawables.textFieldContainer(
                         context = context,
                         palette = palette,
                         focused = view.hasFocus(),
@@ -245,7 +375,7 @@ object RelayTheme {
                     view.setPadding(hPad, vPad, hPad, vPad)
                     view.minimumHeight = context.dp(RelayTokens.BUTTON_LARGE_HEIGHT_DP)
                     view.setOnFocusChangeListener { _, hasFocus ->
-                        view.background = RelayDrawables.textFieldContainer(
+                        view.background = RelayControlDrawables.textFieldContainer(
                             context = context,
                             palette = palette,
                             focused = hasFocus,
@@ -279,7 +409,7 @@ object RelayTheme {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = legacyBox.layoutParams
-            background = RelayDrawables.insetRowRipple(context, palette)
+            background = RelayDrawables.insetRowRipple(palette)
             minimumHeight = context.dp(RelayTokens.MIN_TOUCH_TARGET_DP)
         }
         val m3Box = RelayCheckboxView(context).apply {
@@ -326,7 +456,7 @@ object RelayTheme {
                         root.resources.displayMetrics,
                     )
                 } else {
-                    val cfgScale = root.resources.configuration.fontScale.coerceAtLeast(0.5f)
+                    val cfgScale = root.resources.configuration.fontScale.coerceAtLeast(MIN_FONT_SCALE)
                     val pxPerSp = (root.resources.displayMetrics.density * cfgScale).coerceAtLeast(1f)
                     root.textSize / pxPerSp
                 }
@@ -339,114 +469,6 @@ object RelayTheme {
             for (i in 0 until root.childCount) {
                 applyFontScaleToViewTree(root.getChildAt(i), scale)
             }
-        }
-    }
-
-    fun updateRelayHeroStatus(activity: Activity, binding: ActivitySettingsBinding) {
-        val palette = RelayTokens.palette(activity)
-        val enabled = runCatching {
-            RelayRuntime.get(activity).settingsRepository.settings.value.enabled
-        }.getOrDefault(false)
-        val statusText = activity.getString(
-            if (enabled) R.string.relay_status_enabled else R.string.relay_status_disabled,
-        )
-        val accent = if (enabled) palette.success else palette.neutral
-        RelayUi.styleStatusPill(binding.relaySettingsStatusPill, statusText, accent)
-    }
-
-    private fun styleRelayHeroCard(
-        activity: Activity,
-        binding: ActivitySettingsBinding,
-        palette: RelayPalette,
-    ) {
-        binding.relaySettings.apply {
-            background = RelayDrawables.insetGroupCard(activity, palette)
-            clipToOutline = true
-            elevation = 0f
-            foreground = RelayDrawables.insetRowRipple(activity, palette)
-            RelayMotion.attachInteractivePress(this, RelayMotion.SCALE_PILL_PRESS)
-        }
-        binding.relaySettingsIconBadge.imageTintList = ColorStateList.valueOf(palette.onPrimaryContainer)
-        binding.relaySettingsIconBadge.background = RelayDrawables.flatCapsule(
-            activity,
-            palette.primaryContainer,
-            RelayTokens.RADIUS_SUB_CARD_DP,
-        )
-        binding.relaySettingsTitle.setTextColor(palette.label)
-        binding.relaySettingsTitle.setTag(R.id.tag_base_text_size_sp, RelayTokens.TEXT_HEADLINE_SP)
-        binding.relaySettingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, RelayTokens.TEXT_HEADLINE_SP)
-        binding.relaySettingsSubtitle.setTextColor(palette.onSurfaceVariant)
-        binding.relaySettingsSubtitle.setTag(R.id.tag_base_text_size_sp, RelayTokens.TEXT_CAPTION_1_SP)
-        binding.relaySettingsSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, RelayTokens.TEXT_CAPTION_1_SP)
-        binding.relaySettingsChevron.setTextColor(palette.hintColor)
-        updateRelayHeroStatus(activity, binding)
-    }
-
-    private fun styleCardRows(activity: Activity, card: LinearLayout, palette: RelayPalette) {
-        val vPad = activity.dp(RelayTokens.SPACE_MD_DP)
-        val hPad = activity.dp(HEADER_PAD_H_DP)
-        for (i in 0 until card.childCount) {
-            val child = card.getChildAt(i)
-            val lpHeight = child.layoutParams?.height ?: 0
-            if (child !is ViewGroup && lpHeight in 0..activity.dp(2f)) {
-                child.setBackgroundColor(palette.outlineVariant)
-                continue
-            }
-            if (child is ViewGroup) {
-                child.minimumHeight = activity.dp(RelayTokens.ROW_MIN_HEIGHT_DP)
-                val legacySwitch = findFirstSwitch(child)
-                if (legacySwitch != null) {
-                    upgradeLegacySwitchHolder(activity, child, legacySwitch, palette)
-                } else {
-                    child.setPadding(hPad, vPad, hPad, vPad)
-                }
-                child.background = RelayDrawables.insetRowRipple(activity, palette)
-            }
-        }
-    }
-
-    private fun findFirstSwitch(group: ViewGroup): CompoundButton? {
-        for (i in 0 until group.childCount) {
-            val c = group.getChildAt(i)
-            if (c is CompoundButton) return c
-        }
-        return null
-    }
-
-    /**
-     * Styles a FloatingActionButton (M3 16dp squircle, tonal/primary fill, high-contrast onPrimary
-     * tint & ripple) or a generic floating circular action button.
-     */
-    fun styleFloatingButton(view: View, color: Int, sizeDp: Float = 56f, elevationDp: Float = 3f) {
-        val palette = RelayTokens.palette(view.context)
-        val fillColor = if (color == 0) palette.secondaryContainer else color
-        val onColor = if (color == 0) {
-            palette.onSecondaryContainer
-        } else {
-            RelayTokens.onColorFor(color, palette)
-        }
-        if (view is FloatingActionButton) {
-            val cornerPx = view.context.dpF(RelayTokens.RADIUS_FAB_DP)
-            view.backgroundTintList = ColorStateList.valueOf(fillColor)
-            view.imageTintList = ColorStateList.valueOf(onColor)
-            view.rippleColor = ColorUtils.setAlphaComponent(onColor, FAB_RIPPLE_ALPHA)
-            view.shapeAppearanceModel = view.shapeAppearanceModel
-                .toBuilder()
-                .setAllCornerSizes(cornerPx)
-                .build()
-            view.compatElevation = if (palette.isDark) 0f else view.context.dpF(elevationDp)
-            return
-        }
-        val radius = sizeDp / 2f
-        view.background = if (color == 0) {
-            RelayDrawables.tonalButton(view.context, palette, radius)
-        } else {
-            RelayDrawables.prominentButtonSurface(view.context, color, radius)
-        }
-        view.elevation = if (palette.isDark) 0f else view.context.dpF(elevationDp)
-        RelayMotion.attachInteractivePress(view, RelayMotion.SCALE_PILL_PRESS)
-        if (view is TextView) {
-            view.setTextColor(onColor)
         }
     }
 }

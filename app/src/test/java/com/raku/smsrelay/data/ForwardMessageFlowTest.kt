@@ -8,7 +8,6 @@ import com.raku.smsrelay.receiver.ParsedSms
 import jakarta.mail.Address
 import jakarta.mail.Message
 import jakarta.mail.Transport
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -105,6 +104,25 @@ class ForwardMessageFlowTest {
         assertEquals(listOf(history), dao.rows.values.toList())
     }
 
+    @Test
+    fun optOutDoesNotCopyRecognizedCodesOrSuppressOtherSms() = runBlocking {
+        val dao = MemoryForwardDao()
+        val enqueued = mutableListOf<String>()
+        val ingress = ForwardIngress({ settings.copy(forwardCodes = false) }, dao) { enqueued += it }
+        messages.take(9).forEach { body ->
+            val sms = ParsedSms("Example", body, 1000, 1, simLabel = "SIM 1")
+            assertEquals(body, IngressDecision.FILTERED, ingress.accept(sms))
+            assertEquals(IngressDecision.DUPLICATE, ingress.accept(sms))
+        }
+        assertTrue(enqueued.isEmpty())
+        assertTrue(dao.rows.values.all {
+            it.body.isEmpty() && it.sender.isEmpty() && it.simLabel == null && it.subscriptionId == null
+        })
+        messages.drop(9).forEach {
+            assertEquals(it, IngressDecision.SCHEDULE, ingress.accept(ParsedSms("Example", it, 1000, 1)))
+        }
+    }
+
     private class MemoryForwardDao : ForwardMessageDao {
         val rows = linkedMapOf<String, ForwardMessageEntity>()
 
@@ -114,19 +132,18 @@ class ForwardMessageFlowTest {
             return 1
         }
 
-        override suspend fun getById(id: String) = rows[id]
-
         override suspend fun claim(id: String, generation: Int): Int = error("Unused")
-        override suspend fun finishAttempt(id: String, generation: Int, status: String, reason: String?, sentAt: Long?): Unit =
-            error("Unused")
+        override suspend fun finishAttempt(
+            id: String, generation: Int, status: String, reason: String?, sentAt: Long?,
+        ): Unit = error("Unused")
 
         override suspend fun clearLocalInsertFailure(key: String) = Unit
-        override suspend fun invalidateOlder(version: Long) = error("Unexpected version change")
-        override fun observeRecent(limit: Int): Flow<List<ForwardMessageEntity>> = error("Unused")
-        override fun observeById(id: String): Flow<ForwardMessageEntity?> = error("Unused")
+        override suspend fun reconcileRoutes(version: Long, retainFrom: Long) = error("Unexpected version change")
         override suspend fun listQueued(): List<QueuedForward> = error("Unused")
         override suspend fun expire(cutoff: Long) = error("Unused")
         override suspend fun prune(cutoff: Long) = error("Unused")
-        override suspend fun resetForRetry(id: String, version: Long, cutoff: Long): Int = error("Unused")
+        override suspend fun resetForRetry(
+            id: String, generation: Int, version: Long, retainFrom: Long, cutoff: Long,
+        ): Int = error("Unused")
     }
 }

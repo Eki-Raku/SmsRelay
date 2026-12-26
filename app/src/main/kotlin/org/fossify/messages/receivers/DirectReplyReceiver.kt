@@ -45,13 +45,27 @@ internal fun Context.resolveNotificationReply(
     if (threadId <= 0 || messageId <= 0 || sender.isBlank()) return null
     val addresses = resolveThreadRecipients(threadId)?.takeIf(Set<String>::isNotEmpty) ?: return null
     val sameAddress = mmsAddressMatcher(incomingSim)
-    val senderAddress = sender.usableMmsAddress() ?: return null
-    if (addresses.none { sameAddress(it, senderAddress) } || addresses.any(::isShortCodeWithLetters)) return null
-    if (isMms) {
-        val envelope = resolveProviderMmsRecipients(messageId, Mms.MESSAGE_BOX_INBOX, incomingSim) ?: return null
-        if (!sameThreadRecipients(addresses, envelope, sameAddress)) return null
-    }
+    if (!matchesSender(addresses, sender, messageId, isMms, incomingSim, sameAddress)) return null
     if (addresses.size > 1 && !config.isGroupMessageMmsPreferenceResolved) return null
+    return notificationReplyForLine(addresses, incomingSim)
+}
+
+private fun Context.matchesSender(
+    addresses: Set<String>,
+    sender: String,
+    messageId: Long,
+    isMms: Boolean,
+    incomingSim: Int,
+    sameAddress: (String, String) -> Boolean,
+): Boolean {
+    val senderAddress = sender.usableMmsAddress() ?: return false
+    if (addresses.none { sameAddress(it, senderAddress) } || addresses.any(::isShortCodeWithLetters)) return false
+    if (!isMms) return true
+    val envelope = resolveProviderMmsRecipients(messageId, Mms.MESSAGE_BOX_INBOX, incomingSim) ?: return false
+    return sameThreadRecipients(addresses, envelope, sameAddress)
+}
+
+private fun Context.notificationReplyForLine(addresses: Set<String>, incomingSim: Int): NotificationReply? {
     val preferences = savedSmsSubscription(addresses)
     if (preferences.size > 1) return null
     val requested = preferences.singleOrNull() ?: incomingSim.takeIf { it >= 0 && it != Int.MAX_VALUE }
@@ -76,7 +90,8 @@ class DirectReplyReceiver : BroadcastReceiver() {
                     )
                 }
                 if (reply == null || !reply.matchesSnapshot(
-                        expected, intent.getIntExtra(EXTRA_REPLY_SIM, -1), context.mmsAddressMatcher(reply.subscriptionId)
+                        expected, intent.getIntExtra(EXTRA_REPLY_SIM, -1),
+                        context.mmsAddressMatcher(reply.subscriptionId)
                     )) {
                     return@ensureBackgroundThread
                 }

@@ -1,7 +1,7 @@
 package org.fossify.messages.dialogs
 
 import com.raku.smsrelay.ui.RelayTokens
-import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayDialogs
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.showKeyboard
 import org.fossify.commons.extensions.value
@@ -20,7 +20,7 @@ class AddBlockedKeywordDialog(
             }
         }
 
-        RelayUi.showCustomDialog(
+        RelayDialogs.showCustomDialog(
             context = activity,
             palette = RelayTokens.palette(activity),
             customView = binding.root,

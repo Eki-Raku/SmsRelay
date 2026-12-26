@@ -2,7 +2,7 @@ package org.fossify.messages.dialogs
 
 import android.app.Activity
 import com.raku.smsrelay.ui.RelayTokens
-import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayDialogs
 import org.fossify.messages.R
 import org.fossify.messages.databinding.DialogGroupMessageSendBinding
 
@@ -14,7 +14,7 @@ class GroupMessageSendDialog(
     init {
         var selectedChoice: Boolean? = null
         val binding = DialogGroupMessageSendBinding.inflate(activity.layoutInflater)
-        val controller = RelayUi.showCustomDialog(
+        val controller = RelayDialogs.showCustomDialog(
             context = activity,
             palette = RelayTokens.palette(activity),
             title = activity.getString(R.string.send_group_message),

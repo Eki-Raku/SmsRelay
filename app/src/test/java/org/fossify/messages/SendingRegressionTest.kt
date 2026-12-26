@@ -25,7 +25,11 @@ import org.fossify.messages.models.Message
 import org.fossify.messages.models.MmsAddress
 import org.fossify.messages.receivers.NotificationReply
 import org.fossify.messages.receivers.matchesSnapshot
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class SendingRegressionTest {
@@ -85,7 +89,9 @@ class SendingRegressionTest {
         assertNull(consistentThreadRecipients(listOf(peers, setOf("15550101")), true, String::equals))
         assertNull(consistentThreadRecipients(listOf(setOf("15550101")), true, String::equals))
         assertNull(consistentThreadRecipients(listOf(peers, null), false, String::equals))
-        assertFalse(sameThreadRecipients(listOf("15550101", "15550101"), listOf("15550101", "15550102"), String::equals))
+        assertFalse(
+            sameThreadRecipients(listOf("15550101", "15550101"), listOf("15550101", "15550102"), String::equals),
+        )
         val outgoing = listOf(MmsAddress("15550999", PduHeaders.FROM, 0)) + envelope.drop(1)
         assertEquals(setOf("15550102", "15550103"), resolveMmsPeers(Mms.MESSAGE_BOX_SENT, outgoing, null))
     }
@@ -161,7 +167,10 @@ class SendingRegressionTest {
         val sent = tail.withSentPart("a", 0, true)
         assertEquals(Sms.MESSAGE_TYPE_SENT, groupSmsStatus(listOf(sent, second)).type)
         assertEquals(Sms.STATUS_PENDING, groupSmsStatus(listOf(sent, second)).status)
-        assertEquals(Sms.STATUS_FAILED, groupSmsStatus(listOf(sent.withDeliveryPart("a", 0, Sms.STATUS_FAILED), second)).status)
+        assertEquals(
+            Sms.STATUS_FAILED,
+            groupSmsStatus(listOf(sent.withDeliveryPart("a", 0, Sms.STATUS_FAILED), second)).status,
+        )
         assertEquals(sent, sent.withDeliveryPart("a", 0, 1)) // forwarded with delivery unconfirmed
         val delivered = sent.withDeliveryPart("a", 0, Sms.STATUS_COMPLETE)
         assertEquals(Sms.STATUS_COMPLETE, groupSmsStatus(listOf(delivered, second)).status)
@@ -183,7 +192,10 @@ class SendingRegressionTest {
                     null
                 } as SupportSQLiteDatabase
                 MessagesDatabase.MIGRATION_12_13.migrate(db)
-                sql.execute("INSERT INTO sms_group_recipients VALUES (90,'1',-42,91,'one','S','?',0),(90,'2',-42,NULL,NULL,'','',1)")
+                sql.execute(
+                    "INSERT INTO sms_group_recipients VALUES " +
+                    "(90,'1',-42,91,'one','S','?',0),(90,'2',-42,NULL,NULL,'','',1)",
+                )
                 sql.executeQuery("SELECT count(*) FROM messages WHERE is_scheduled = 1").use {
                     assertTrue(it.next())
                     assertEquals(2, it.getInt(1))

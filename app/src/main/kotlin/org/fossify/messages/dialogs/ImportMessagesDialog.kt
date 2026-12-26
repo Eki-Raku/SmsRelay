@@ -5,7 +5,7 @@ import android.view.View
 import androidx.lifecycle.lifecycleScope
 import com.raku.smsrelay.ui.RelayCheckboxView
 import com.raku.smsrelay.ui.RelayTokens
-import com.raku.smsrelay.ui.RelayUi
+import com.raku.smsrelay.ui.RelayDialogs
 import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.MEDIUM_ALPHA
@@ -34,7 +34,7 @@ class ImportMessagesDialog(
 
         binding.importProgress.setIndicatorColor(palette.primary)
 
-        RelayUi.showCustomDialog(
+        RelayDialogs.showCustomDialog(
             context = activity,
             palette = palette,
             title = activity.getString(R.string.import_messages),

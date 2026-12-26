@@ -27,9 +27,7 @@ class SmsSender(val app: Application) {
         beforeSubmit: ((String, Int) -> Unit)? = null,
     ) {
         var dest = destination
-        if (body.isEmpty()) {
-            throw IllegalArgumentException("SmsSender: empty text message")
-        }
+        require(body.isNotEmpty()) { "SmsSender: empty text message" }
         // remove spaces and dashes from destination number
         // (e.g. "801 555 1212" -> "8015551212")
         // (e.g. "+8211-123-4567" -> "+82111234567")
@@ -122,7 +120,9 @@ class SmsSender(val app: Application) {
     }
 
     private fun getSendStatusIntent(requestUri: Uri, subId: Int, token: String, part: Int): Intent {
-        val intent = Intent("${SendStatusReceiver.SMS_SENT_ACTION}.$token", requestUri, app, SmsStatusSentReceiver::class.java)
+        val intent = Intent(
+            "${SendStatusReceiver.SMS_SENT_ACTION}.$token", requestUri, app, SmsStatusSentReceiver::class.java,
+        )
         intent.putExtra(SendStatusReceiver.EXTRA_SUB_ID, subId)
         intent.putExtra(SendStatusReceiver.EXTRA_SEND_TOKEN, token)
         intent.putExtra(SendStatusReceiver.EXTRA_SEND_PART, part)
@@ -130,7 +130,10 @@ class SmsSender(val app: Application) {
     }
 
     private fun getDeliveredStatusIntent(requestUri: Uri, subId: Int, token: String, part: Int): Intent {
-        val intent = Intent("${SendStatusReceiver.SMS_DELIVERED_ACTION}.$token", requestUri, app, SmsStatusDeliveredReceiver::class.java)
+        val intent = Intent(
+            "${SendStatusReceiver.SMS_DELIVERED_ACTION}.$token", requestUri, app,
+            SmsStatusDeliveredReceiver::class.java,
+        )
         intent.putExtra(SendStatusReceiver.EXTRA_SUB_ID, subId)
         intent.putExtra(SendStatusReceiver.EXTRA_SEND_TOKEN, token)
         intent.putExtra(SendStatusReceiver.EXTRA_SEND_PART, part)

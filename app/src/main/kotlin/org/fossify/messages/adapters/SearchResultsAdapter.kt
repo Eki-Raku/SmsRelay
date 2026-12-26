@@ -1,5 +1,11 @@
 package org.fossify.messages.adapters
 
+import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Menu
 import android.view.View
@@ -7,7 +13,7 @@ import android.view.ViewGroup
 import com.bumptech.glide.Glide
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
 import org.fossify.commons.extensions.getTextSize
-import org.fossify.commons.extensions.highlightTextPart
+import com.raku.smsrelay.ui.RelayTokens
 import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.views.MyRecyclerView
 import org.fossify.messages.activities.SimpleActivity
@@ -18,7 +24,8 @@ class SearchResultsAdapter(
     activity: SimpleActivity, var searchResults: ArrayList<SearchResult>, recyclerView: MyRecyclerView, highlightText: String, itemClick: (Any) -> Unit
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick) {
 
-    private var fontSize = activity.getTextSize()
+    private val palette = RelayTokens.palette(activity)
+    private val fontSize = activity.getTextSize()
     private var textToHighlight = highlightText
 
     override fun getActionMenuId() = 0
@@ -55,26 +62,37 @@ class SearchResultsAdapter(
     override fun getItemCount() = searchResults.size
 
     fun updateItems(newItems: ArrayList<SearchResult>, highlightText: String = "") {
-        if (newItems.hashCode() != searchResults.hashCode()) {
-            searchResults = newItems.clone() as ArrayList<SearchResult>
-            textToHighlight = highlightText
-            notifyDataSetChanged()
-        } else if (textToHighlight != highlightText) {
-            textToHighlight = highlightText
-            notifyDataSetChanged()
+        if (searchResults == newItems && textToHighlight == highlightText) return
+        searchResults = newItems
+        textToHighlight = highlightText
+        notifyDataSetChanged()
+    }
+
+    private fun highlight(value: String): CharSequence {
+        if (textToHighlight.isEmpty()) return value
+        val result = SpannableString(value)
+        var start = value.indexOf(textToHighlight, ignoreCase = true)
+        while (start >= 0) {
+            val end = start + textToHighlight.length
+            val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            result.setSpan(BackgroundColorSpan(palette.primaryContainer), start, end, flags)
+            result.setSpan(ForegroundColorSpan(palette.onPrimaryContainer), start, end, flags)
+            result.setSpan(StyleSpan(Typeface.BOLD), start, end, flags)
+            start = value.indexOf(textToHighlight, end, ignoreCase = true)
         }
+        return result
     }
 
     private fun setupView(view: View, searchResult: SearchResult) {
         ItemSearchResultBinding.bind(view).apply {
             searchResultTitle.apply {
-                text = searchResult.title.highlightTextPart(textToHighlight, properPrimaryColor)
+                text = highlight(searchResult.title)
                 setTextColor(textColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 1.2f)
             }
 
             searchResultSnippet.apply {
-                text = searchResult.snippet.highlightTextPart(textToHighlight, properPrimaryColor)
+                text = highlight(searchResult.snippet)
                 setTextColor(textColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.9f)
             }

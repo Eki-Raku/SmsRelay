@@ -58,8 +58,11 @@ interface ConversationsDao {
     @Query("SELECT * FROM conversations WHERE read = 0")
     fun getUnreadConversations(): List<Conversation>
 
-    @Query("SELECT * FROM conversations WHERE title LIKE :text")
-    fun getConversationsWithText(text: String): List<Conversation>
+    @Query("SELECT * FROM conversations WHERE title LIKE :text ESCAPE '!' ORDER BY date DESC LIMIT :limit")
+    fun getConversationsWithText(text: String, limit: Int): List<Conversation>
+
+    @Query("SELECT * FROM conversations WHERE thread_id IN (:ids)")
+    fun getConversationsById(ids: List<Long>): List<Conversation>
 
     @Query("UPDATE conversations SET read = 1 WHERE thread_id = :threadId")
     fun markRead(threadId: Long)

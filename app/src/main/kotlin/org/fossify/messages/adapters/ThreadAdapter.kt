@@ -351,8 +351,6 @@ class ThreadAdapter(
         } as ArrayList<ThreadItem>
     }
 
-    private fun isThreadDateTime(position: Int) = currentList.getOrNull(position) is ThreadDateTime
-
     fun updateMessages(
         newMessages: List<ThreadItem>,
         scrollPosition: Int = -1,
@@ -537,12 +535,7 @@ class ThreadAdapter(
 
                 if (message.isScheduled) {
                     typeface = Typeface.create(FontHelper.getTypeface(activity), Typeface.ITALIC)
-                    val scheduledDrawable = AppCompatResources.getDrawable(activity, org.fossify.commons.R.drawable.ic_clock_vector)?.apply {
-                        applyColorFilter(contrastColor)
-                        val size = lineHeight
-                        setBounds(0, 0, size, size)
-                    }
-
+                    val scheduledDrawable = scheduleIcon(contrastColor, lineHeight)
                     setCompoundDrawables(null, null, scheduledDrawable, null)
                 } else {
                     typeface = FontHelper.getTypeface(activity)
@@ -551,6 +544,12 @@ class ThreadAdapter(
             }
         }
     }
+
+    private fun scheduleIcon(color: Int, size: Int) =
+        AppCompatResources.getDrawable(activity, org.fossify.commons.R.drawable.ic_clock_vector)?.apply {
+            applyColorFilter(color)
+            setBounds(0, 0, size, size)
+        }
 
     private fun setupImageView(holder: ViewHolder, binding: ItemMessageBinding, message: Message, attachment: Attachment) = binding.apply {
         val mimetype = attachment.mimetype

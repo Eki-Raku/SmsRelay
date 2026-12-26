@@ -45,7 +45,6 @@ class MessagesImporter(private val activity: SimpleActivity) {
             restoreLock.withLock { restoreFrom(uri, importSms, importMms, xml) }
         }
 
-    @OptIn(ExperimentalSerializationApi::class)
     private suspend fun restoreFrom(uri: Uri, importSms: Boolean, importMms: Boolean, xml: Boolean): ImportResult {
         val writer = MessagesWriter(activity)
         var imported = 0
@@ -68,29 +67,7 @@ class MessagesImporter(private val activity: SimpleActivity) {
         }
 
         try {
-            open(uri).buffered().use { input ->
-                if (xml) {
-                    val parser = Xml.newPullParser().apply { setInput(input, null) }
-                    parser.visitBackupEntries {
-                        coroutine.ensureActive()
-                        val entry = try {
-                            when {
-                                importSms && name == "sms" -> readBackupSms()
-                                importMms && name == "mms" -> readBackupMms()
-                                else -> null
-                            }
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            failed++
-                            null
-                        }
-                        entry?.let(::write)
-                    }
-                } else {
-                    backupJson.decodeToSequence<MessagesBackup>(input, DecodeSequenceMode.ARRAY_WRAPPED).forEach(::write)
-                }
-            }
+            readBackup(uri, xml, importSms, importMms, { coroutine.ensureActive() }, { failed++ }, ::write)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -101,13 +78,53 @@ class MessagesImporter(private val activity: SimpleActivity) {
                 refreshConversations()
             }
         }
-        return when {
+        return restoreResult(imported, failed)
+    }
+
+    private fun restoreResult(imported: Int, failed: Int): ImportResult =
+        when {
             failed > 0 && imported > 0 -> ImportResult.IMPORT_PARTIAL
             failed > 0 -> ImportResult.IMPORT_FAIL
             imported > 0 -> ImportResult.IMPORT_OK
             else -> ImportResult.IMPORT_NOTHING_NEW
         }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun readBackup(
+        uri: Uri,
+        xml: Boolean,
+        importSms: Boolean,
+        importMms: Boolean,
+        ensureActive: () -> Unit,
+        onMalformed: () -> Unit,
+        write: (MessagesBackup) -> Unit,
+    ) {
+        open(uri).buffered().use { input ->
+            if (xml) {
+                val parser = Xml.newPullParser().apply { setInput(input, null) }
+                parser.visitBackupEntries {
+                    ensureActive()
+                    val entry = when {
+                        importSms && name == "sms" -> parseBackupRow(onMalformed) { readBackupSms() }
+                        importMms && name == "mms" -> parseBackupRow(onMalformed) { readBackupMms() }
+                        else -> null
+                    }
+                    entry?.let(write)
+                }
+            } else {
+                backupJson.decodeToSequence<MessagesBackup>(input, DecodeSequenceMode.ARRAY_WRAPPED)
+                    .forEach(write)
+            }
+        }
     }
+
+    private fun parseBackupRow(onMalformed: () -> Unit, parse: () -> MessagesBackup): MessagesBackup? =
+        try {
+            parse()
+        } catch (_: IllegalArgumentException) {
+            onMalformed()
+            null
+        }
 
     private fun open(uri: Uri) = checkNotNull(activity.contentResolver.openInputStream(uri))
 

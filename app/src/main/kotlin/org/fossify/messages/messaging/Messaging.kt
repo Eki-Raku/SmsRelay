@@ -54,39 +54,17 @@ fun Context.sendMessageCompat(
     settings.subscriptionId = activeId
 
     val messagingUtils = messagingUtils
-    val scheduledGroup = scheduledId?.let { messagesDB.getSmsGroupForSchedule(it) }
-    if (scheduledGroup != null) {
-        check(messagingUtils.retryGroupSms(text, scheduledGroup, activeId, settings.deliveryReports)) {
-            getString(R.string.relay_group_history_unavailable)
-        }
-        return
-    }
-    val resendSms = resend?.takeUnless { it.isMms || it.isScheduled }?.id
-    if (resendSms != null && messagingUtils.retryGroupSms(text, resendSms, activeId, settings.deliveryReports)) return
-    if (resend != null && !resend.isMms) {
-        require(addresses.size == 1 && ADDRESS_SEPARATOR !in getMessageRecipientAddress(resend.id)) {
-            getString(R.string.relay_group_history_unavailable)
-        }
-    }
-
+    if (retryExistingGroup(text, scheduledId, resend, activeId, settings.deliveryReports, addresses)) return
     val isMms = scheduledAsMms ?: (attachments.isNotEmpty() || isLongMmsMessage(text, settings)
             || addresses.size > 1 && settings.group)
     if (isMms) {
-        // we send all MMS attachments separately to reduces the chances of hitting provider MMS limit.
-        if (attachments.isNotEmpty()) {
-            val lastIndex = attachments.lastIndex
-            if (attachments.size > 1) {
-                for (i in 0 until lastIndex) {
-                    val attachment = attachments[i]
-                    messagingUtils.sendMmsMessage("", addresses, attachment, settings, null)
-                }
-            }
-
-            val lastAttachment = attachments[lastIndex]
-            messagingUtils.sendMmsMessage(text, addresses, lastAttachment, settings, resend?.takeIf { it.isMms }?.id)
-        } else {
-            messagingUtils.sendMmsMessage(text, addresses, null, settings, resend?.takeIf { it.isMms }?.id)
+        // Send preceding attachments individually, then send the text once with the last attachment.
+        for (index in 0 until attachments.lastIndex) {
+            messagingUtils.sendMmsMessage("", addresses, attachments[index], settings, null)
         }
+        messagingUtils.sendMmsMessage(
+            text, addresses, attachments.lastOrNull(), settings, resend?.takeIf { it.isMms }?.id,
+        )
     } else {
         messagingUtils.sendSmsMessage(
             text = text,
@@ -101,6 +79,31 @@ fun Context.sendMessageCompat(
         val threadId = getThreadId(addresses.toSet())
         shortcutHelper.reportSendMessageUsage(threadId)
     }
+}
+
+private fun Context.retryExistingGroup(
+    text: String,
+    scheduledId: Long?,
+    resend: MessageIdentity?,
+    activeId: Int,
+    deliveryReports: Boolean,
+    addresses: List<String>,
+): Boolean {
+    val scheduledGroup = scheduledId?.let { messagesDB.getSmsGroupForSchedule(it) }
+    if (scheduledGroup != null) {
+        check(messagingUtils.retryGroupSms(text, scheduledGroup, activeId, deliveryReports)) {
+            getString(R.string.relay_group_history_unavailable)
+        }
+        return true
+    }
+    val resendSms = resend?.takeUnless { it.isMms || it.isScheduled }?.id
+    if (resendSms != null && messagingUtils.retryGroupSms(text, resendSms, activeId, deliveryReports)) return true
+    if (resend != null && !resend.isMms) {
+        require(addresses.size == 1 && ADDRESS_SEPARATOR !in getMessageRecipientAddress(resend.id)) {
+            getString(R.string.relay_group_history_unavailable)
+        }
+    }
+    return false
 }
 
 /**

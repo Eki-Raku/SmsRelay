@@ -45,16 +45,27 @@ internal fun indexedMmsPeers(
     val senders = addresses.mmsAddressesOfType(PduHeaders.FROM).distinctAddresses(sameAddress)
     val recipients = addresses.mmsAddressesOfType(PduHeaders.TO, PduHeaders.CC, PduHeaders.BCC)
         .distinctAddresses(sameAddress)
-    fun List<String>.containsAddress(address: String) = any { sameAddress(it, address) }
-    return if (messageBox == Mms.MESSAGE_BOX_INBOX) {
+    val valid = if (messageBox == Mms.MESSAGE_BOX_INBOX) {
         val sender = senders.singleOrNull() ?: return null
-        // An index containing only the sender is insufficient if several recipients are missing.
-        if (!peers.containsAddress(sender) || recipients.count { !peers.containsAddress(it) } > 1) return null
-        if (recipients.isNotEmpty() && peers.any { !sameAddress(it, sender) && !recipients.containsAddress(it) }) return null
-        peers.toSet()
+        val hasSender = peers.any { sameAddress(it, sender) }
+        val missing = recipients.count { recipient -> peers.none { sameAddress(it, recipient) } }
+        // A sender-only index cannot recover a group when multiple participants are missing.
+        hasSender && missing <= 1 && peers.all { peer ->
+            recipients.isEmpty() || sameAddress(peer, sender) || recipients.any { sameAddress(it, peer) }
+        }
     } else {
-        if (recipients.isNotEmpty() && peers.any { !recipients.containsAddress(it) }) return null
-        if (recipients.any { !peers.containsAddress(it) && !senders.containsAddress(it) }) return null
-        peers.toSet()
+        outgoingIndexMatches(peers, recipients, senders, sameAddress)
     }
+    return peers.toSet().takeIf { valid }
+}
+
+private fun outgoingIndexMatches(
+    peers: List<String>,
+    recipients: List<String>,
+    senders: List<String>,
+    sameAddress: (String, String) -> Boolean,
+): Boolean {
+    fun List<String>.containsAddress(address: String) = any { sameAddress(it, address) }
+    return (recipients.isEmpty() || peers.all { recipients.containsAddress(it) }) &&
+        recipients.all { peers.containsAddress(it) || senders.containsAddress(it) }
 }

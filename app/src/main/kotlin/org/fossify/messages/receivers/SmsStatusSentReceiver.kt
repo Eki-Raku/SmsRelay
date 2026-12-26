@@ -42,7 +42,8 @@ class SmsStatusSentReceiver : SendStatusReceiver() {
                 if (updated != recipient) {
                     dao.putSmsGroupRecipient(updated)
                     SmsGroupSends.project(context, recipient.groupId)
-                    if (updated.outcome == GroupRecipientOutcome.FAILED || updated.outcome == GroupRecipientOutcome.PARTIAL) {
+                    if (updated.outcome == GroupRecipientOutcome.FAILED ||
+                        updated.outcome == GroupRecipientOutcome.PARTIAL) {
                         reportError(context, intent, receiverResultCode, messageId)
                     }
                 }

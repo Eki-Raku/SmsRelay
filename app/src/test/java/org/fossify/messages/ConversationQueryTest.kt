@@ -4,7 +4,11 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import org.fossify.messages.extensions.literalPattern
+import org.fossify.messages.extensions.matchPreview
+import org.fossify.messages.extensions.summarySelection
 import org.fossify.messages.interfaces.ARCHIVED_CONVERSATIONS
+import org.fossify.messages.models.Conversation
 import org.fossify.messages.interfaces.CACHED_HISTORY_PAGE
 import org.fossify.messages.interfaces.CLEAR_CACHED_RECYCLED_SNIPPET
 import org.fossify.messages.interfaces.DELETE_PROVIDER_MESSAGE
@@ -21,7 +25,11 @@ import org.junit.Test
 class ConversationQueryTest {
     @Test
     fun summariesRespectSourceAndDoNotFallBackToDeletedOrEmptyContent() = withDatabase { db ->
-        db.exec("INSERT INTO conversations VALUES (1, 'deleted SMS', 0), (2, 'indexed MMS', 1), (3, 'deleted archive', 1), (4, 'indexed only', 0), (5, 'old body', 0), (6, 'normal body', 0)")
+        db.exec(
+            "INSERT INTO conversations VALUES (1, 'deleted SMS', 0), (2, 'indexed MMS', 1), (3, " +
+            "'deleted archive', 1), (4, 'indexed only', 0), (5, 'old body', 0), (6, 'normal body', " +
+            "0)",
+        )
         db.message(7, 1, "deleted SMS", date = 120)
         db.message(8, 1, "visible SMS")
         db.message(7, 2, "visible MMS", mms = 1)
@@ -33,14 +41,22 @@ class ConversationQueryTest {
         db.message(13, 6, "", mms = 1, date = 110)
         db.exec("INSERT INTO recycle_bin_messages VALUES (7, 0), (9, 1), (11, -1), (13, 1)")
 
-        assertEquals(mapOf(1L to "visible plan", 4L to "indexed only", 5L to "", 6L to "normal body"), db.summaries(NON_ARCHIVED_CONVERSATIONS))
+        assertEquals(
+            mapOf(1L to "visible plan", 4L to "indexed only", 5L to "", 6L to "normal body"),
+            db.summaries(NON_ARCHIVED_CONVERSATIONS),
+        )
         assertEquals(mapOf(2L to "visible MMS", 3L to ""), db.summaries(ARCHIVED_CONVERSATIONS))
-        assertEquals(mapOf(1L to "deleted SMS", 3L to "deleted archive", 6L to ""), db.summaries(RECYCLED_CONVERSATIONS))
+        assertEquals(
+            mapOf(1L to "deleted SMS", 3L to "deleted archive", 6L to ""), db.summaries(RECYCLED_CONVERSATIONS),
+        )
     }
 
     @Test
     fun permanentRemovalTargetsOnlyRecycledRowsAndClearsStaleSnippet() = withDatabase { db ->
-        db.exec("INSERT INTO conversations VALUES (1, 'recycled in mixed thread', 0), (2, 'same id MMS', 0), (3, 'recycled only', 0)")
+        db.exec(
+            "INSERT INTO conversations VALUES (1, 'recycled in mixed thread', 0), (2, 'same id " +
+            "MMS', 0), (3, 'recycled only', 0)",
+        )
         db.message(7, 1, "recycled in mixed thread")
         db.message(8, 1, "normal arrival", date = 110)
         db.message(7, 2, "same id MMS", mms = 1)
@@ -59,11 +75,35 @@ class ConversationQueryTest {
         }
 
         assertEquals(emptyMap<Long, String>(), db.summaries(RECYCLED_CONVERSATIONS))
-        assertEquals(mapOf(1L to "normal arrival", 2L to "same id MMS", 3L to ""), db.summaries(NON_ARCHIVED_CONVERSATIONS))
+        assertEquals(
+            mapOf(1L to "normal arrival", 2L to "same id MMS", 3L to ""), db.summaries(NON_ARCHIVED_CONVERSATIONS),
+        )
         assertEquals(
             setOf("normal arrival", "same id MMS", "same id plan"),
             db.query("SELECT body FROM messages") { it.getString(1) }.toSet(),
         )
+    }
+
+    @Test
+    fun searchTreatsSqlWildcardsAsTextAndKeepsTheMatchVisible() = withDatabase { db ->
+        db.message(1, 1, "sample 50%_! ticket")
+        db.message(2, 1, "sample 50123! ticket")
+        val pattern = literalPattern("50%_!")
+        assertEquals(listOf(1L), db.query(SEARCH_VISIBLE_MESSAGES, pattern) { it.getLong("id") })
+        val text = "before".repeat(100) + "Atlas732" + "after".repeat(100)
+        assertEquals(true, matchPreview(text, "atlas732").contains("Atlas732"))
+    }
+
+    @Test
+    fun fastPathPreservesMissingUnreadAndIncompleteThreads() = withDatabase { db ->
+        val read = Conversation(1, "indexed", 1, true, "name", "", false, "sender")
+        val rows = listOf(read, read.copy(threadId = 2, read = false), read.copy(threadId = 3, snippet = ""))
+        for (id in 1L..4L) db.message(id, id, "test")
+        val filtered = requireNotNull(summarySelection(null, rows, false))
+        val sql = "SELECT thread_id FROM messages WHERE " + filtered.sql + " ORDER BY thread_id"
+        assertEquals(listOf(2, 3, 4), db.query(sql, *filtered.args) { it.getInt(1) })
+        assertNull(summarySelection(null, rows, true))
+        assertEquals("thread_id = ?", summarySelection(1, rows, false)?.sql)
     }
 
     @Test
@@ -104,7 +144,10 @@ class ConversationQueryTest {
 
         val columns = db.query(LATEST_CACHED_CONVERSATION_MESSAGES.replace(":threadIds", "?, ?"), 2L, 3L) { row ->
             val names = (1..row.metaData.columnCount).map { row.metaData.getColumnName(it) }
-            assertEquals(listOf("id", "thread_id", "is_mms", "date", "read", "sender_phone_number", "body", "participants"), names)
+            assertEquals(
+                listOf("id", "thread_id", "is_mms", "date", "read", "sender_phone_number", "body", "participants"),
+                names,
+            )
             if (row.getLong("thread_id") == 2L) assertNull(row.getString("participants"))
             row.getLong("thread_id") to row.getString("body")
         }
@@ -113,17 +156,24 @@ class ConversationQueryTest {
 
     private fun withDatabase(block: (Connection) -> Unit) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
-            db.exec("CREATE TABLE conversations (thread_id INTEGER PRIMARY KEY, snippet TEXT NOT NULL, archived INTEGER NOT NULL)")
+            db.exec(
+                "CREATE TABLE conversations (thread_id INTEGER PRIMARY KEY, snippet TEXT NOT NULL, " +
+                "archived INTEGER NOT NULL)",
+            )
             db.exec(
                 """
                 CREATE TABLE messages (id INTEGER NOT NULL, thread_id INTEGER NOT NULL, body TEXT NOT NULL,
-                    date INTEGER NOT NULL, is_mms INTEGER NOT NULL, is_scheduled INTEGER NOT NULL, read INTEGER NOT NULL,
+                    date INTEGER NOT NULL, is_mms INTEGER NOT NULL, is_scheduled INTEGER NOT NULL,
+                    read INTEGER NOT NULL,
                     sender_phone_number TEXT NOT NULL, participants TEXT NOT NULL, attachment TEXT,
                     PRIMARY KEY (id, is_mms, is_scheduled))
                 """.trimIndent(),
             )
             db.exec("CREATE INDEX index_messages_thread_id_date ON messages (thread_id, date)")
-            db.exec("CREATE TABLE recycle_bin_messages (id INTEGER NOT NULL, source INTEGER NOT NULL, PRIMARY KEY (id, source))")
+            db.exec(
+                "CREATE TABLE recycle_bin_messages (id INTEGER NOT NULL, source INTEGER NOT NULL, " +
+                "PRIMARY KEY (id, source))",
+            )
             block(db)
         }
     }
@@ -136,9 +186,13 @@ class ConversationQueryTest {
         query(RECYCLED_THREAD_ENTRIES, threadId) { it.getLong("id") to it.getInt("source") }
 
     private fun Connection.message(
-        id: Long, threadId: Long, body: String, date: Int = 100, mms: Int = 0, scheduled: Int = 0, sender: String = "1001",
+        id: Long, threadId: Long, body: String, date: Int = 100,
+        mms: Int = 0, scheduled: Int = 0, sender: String = "1001",
     ) {
-        exec("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, 1, ?, '[]', 'fixture attachment')", id, threadId, body, date, mms, scheduled, sender)
+        exec(
+            "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, 1, ?, '[]', 'fixture attachment')",
+            id, threadId, body, date, mms, scheduled, sender,
+        )
     }
 
     private fun Connection.exec(sql: String, vararg args: Any) {

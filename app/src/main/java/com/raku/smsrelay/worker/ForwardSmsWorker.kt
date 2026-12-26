@@ -8,7 +8,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.raku.smsrelay.RelayRuntime
+import com.raku.smsrelay.data.ForwardMessageEntity
+import com.raku.smsrelay.data.ForwardPolicy
 import com.raku.smsrelay.data.ForwardStatus
+import com.raku.smsrelay.data.SmtpRuntimeConfig
 import com.raku.smsrelay.mail.MailSendResult
 import com.raku.smsrelay.mail.SmtpSettingsPolicy
 import kotlinx.coroutines.CancellationException
@@ -23,7 +26,11 @@ class ForwardSmsWorker(
     override suspend fun getForegroundInfo(): ForegroundInfo {
         val channel = "relay-forward-work"
         applicationContext.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(channel, applicationContext.getString(R.string.relay_service_channel), NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(
+                channel,
+                applicationContext.getString(R.string.relay_service_channel),
+                NotificationManager.IMPORTANCE_LOW,
+            )
         )
         val notice = NotificationCompat.Builder(applicationContext, channel)
             .setSmallIcon(R.drawable.ic_stat_sms)
@@ -40,67 +47,62 @@ class ForwardSmsWorker(
         val messageId = inputData.getString(KEY_MESSAGE_ID) ?: return Result.failure()
         val generation = inputData.getInt(KEY_GENERATION, 0)
         val runtime = RelayRuntime.get(applicationContext)
-        val dao = runtime.database.forwardMessageDao()
-        dao.maintain(System.currentTimeMillis(), runtime.settingsRepository.settings.value.version)
-        val message = dao.getById(messageId) ?: return Result.success()
+        runtime.maintainQueue()
+        val message = runtime.database.historyDao().getById(messageId) ?: return Result.success()
         if (message.generation != generation) return Result.success()
-        if (message.status == ForwardStatus.SENDING) {
-            // A previous run may already have submitted this Message-ID.
-            dao.finishAttempt(messageId, generation, ForwardStatus.UNKNOWN, "SMTP_UNKNOWN")
-            runtime.failureNotifier.show(messageId)
-            return Result.success()
+        return when (message.status) {
+            ForwardStatus.SENDING -> {
+                // A previous run may already have submitted this Message-ID.
+                runtime.database.forwardMessageDao().finishAttempt(
+                    messageId, generation, ForwardStatus.UNKNOWN, "SMTP_UNKNOWN",
+                )
+                runtime.failureNotifier.show(messageId)
+                Result.success()
+            }
+            ForwardStatus.PENDING, ForwardStatus.RETRY -> processQueued(runtime, message)
+            else -> Result.success()
         }
-        if (message.status !in setOf(ForwardStatus.PENDING, ForwardStatus.RETRY)) return Result.success()
+    }
 
+    private suspend fun processQueued(runtime: RelayRuntime, message: ForwardMessageEntity): Result {
+        val messageId = message.id
+        val generation = message.generation
+        val dao = runtime.database.forwardMessageDao()
         val config = runtime.settingsRepository.current()
         if (config.credentialUnavailable && config.version == message.configVersion && config.enabled) {
             return Result.retry()
         }
         if (dao.claim(messageId, generation) != 1) return Result.success()
 
-        val configurationError = SmtpSettingsPolicy.configurationError(config)
-        val result = when {
-            config.version != message.configVersion || !config.enabled -> MailSendResult.Invalidated
-            configurationError != null -> MailSendResult.PermanentFailure(configurationError)
-            else -> try {
-                withContext(Dispatchers.IO) {
-                    runtime.smtpMailClient.send(config, message) {
-                        runtime.settingsRepository.maySubmit(message.configVersion)
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                MailSendResult.Unknown("SMTP_UNKNOWN")
-            }
-        }
+        val result = deliver(runtime, message, config)
+        val (status, reason) = ForwardPolicy.outcome(result, message, runtime.settingsRepository.settings.value)
+        val sentAt = System.currentTimeMillis().takeIf { status == ForwardStatus.SENT }
+        dao.finishAttempt(messageId, generation, status, reason, sentAt)
+        if (status in setOf(ForwardStatus.FAILED, ForwardStatus.UNKNOWN)) runtime.failureNotifier.show(messageId)
+        return if (status == ForwardStatus.RETRY) Result.retry() else Result.success()
+    }
 
-        val (status, reason) = when (result) {
-            MailSendResult.Success -> ForwardStatus.SENT to null
-            MailSendResult.Invalidated -> ForwardStatus.INVALIDATED to null
-            is MailSendResult.Unknown -> ForwardStatus.UNKNOWN to result.reason
-            is MailSendResult.PermanentFailure -> ForwardStatus.FAILED to result.reason
-            is MailSendResult.Retryable -> {
-                val next = if (message.attempts + 1 >= MAX_ATTEMPTS) ForwardStatus.FAILED else ForwardStatus.RETRY
-                next to result.reason
+    private suspend fun deliver(
+        runtime: RelayRuntime,
+        message: ForwardMessageEntity,
+        config: SmtpRuntimeConfig,
+    ): MailSendResult {
+        val settings = runtime.settingsRepository
+        if (config.version != message.configVersion || !settings.maySubmit(message)) return MailSendResult.Invalidated
+        SmtpSettingsPolicy.configurationError(config)?.let { return MailSendResult.PermanentFailure(it) }
+        return try {
+            withContext(Dispatchers.IO) {
+                runtime.smtpMailClient.send(config, message) { settings.maySubmit(message) }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MailSendResult.Unknown("SMTP_UNKNOWN")
         }
-        // A configuration change can happen after SMTP submission. Preserve the actual outcome.
-        val finalStatus = if (status in setOf(ForwardStatus.RETRY, ForwardStatus.FAILED) &&
-            !runtime.settingsRepository.maySubmit(message.configVersion)) ForwardStatus.INVALIDATED else status
-        dao.finishAttempt(messageId, generation, finalStatus, reason, System.currentTimeMillis().takeIf {
-            finalStatus == ForwardStatus.SENT
-        })
-        if (finalStatus == ForwardStatus.INVALIDATED) {
-            dao.invalidateOlder(runtime.settingsRepository.settings.value.version)
-        }
-        if (finalStatus in setOf(ForwardStatus.FAILED, ForwardStatus.UNKNOWN)) runtime.failureNotifier.show(messageId)
-        return if (finalStatus == ForwardStatus.RETRY) Result.retry() else Result.success()
     }
 
     companion object {
         const val KEY_MESSAGE_ID = "message-id"
         const val KEY_GENERATION = "generation"
-        private const val MAX_ATTEMPTS = 8
     }
 }

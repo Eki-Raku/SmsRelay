@@ -52,8 +52,10 @@ class MmsSentReceiver : SendStatusReceiver() {
             0
         }
 
-        if (receiverResultCode == Activity.RESULT_OK && updated == 1 &&
-            originalResentMessageId > 0L && uri.lastPathSegment?.toLongOrNull() != originalResentMessageId) {
+        val confirmed = receiverResultCode == Activity.RESULT_OK && updated == 1
+        val newId = uri.lastPathSegment?.toLongOrNull()
+        val replaced = newId != null && newId > 0L && newId != originalResentMessageId
+        if (confirmed && replaced && originalResentMessageId > 0L) {
             context.deleteMessage(originalResentMessageId, true)
         }
 

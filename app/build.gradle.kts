@@ -41,6 +41,7 @@ android {
 
     defaultConfig {
         applicationId = "com.raku.smsrelay"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = project.libs.versions.app.build.minimumSDK.get().toInt()
         targetSdk = project.libs.versions.app.build.targetSDK.get().toInt()
         versionName = project.property("VERSION_NAME").toString()
@@ -119,7 +120,8 @@ android {
     }
 
     androidResources {
-        @Suppress("UnstableApiUsage")
+        // Filter dependency translations as well as app resources. Keep upstream sources intact.
+        localeFilters += listOf("en", "zh-rCN")
         generateLocaleConfig = true
     }
 
@@ -132,7 +134,7 @@ android {
     namespace = project.property("APP_ID").toString()
 
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
         abortOnError = true
         warningsAsErrors = false
         baseline = file("lint-baseline.xml")
@@ -251,11 +253,12 @@ detekt {
 }
 
 dependencies {
-    implementation("androidx.work:work-runtime-ktx:2.11.2")
-    implementation("org.eclipse.angus:jakarta.mail:2.0.5")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
-    testImplementation("net.sf.kxml:kxml2:2.3.0")
+    implementation(libs.work.runtime.ktx)
+    implementation(libs.angus.mail)
+    androidTestImplementation(libs.androidx.test.runner)
+    testImplementation(libs.junit)
+    testImplementation(libs.sqlite.jdbc)
+    testImplementation(libs.kxml)
     implementation(libs.fossify.commons)
     implementation(libs.eventbus)
     implementation(libs.indicator.fast.scroll)

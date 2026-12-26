@@ -1,6 +1,5 @@
 package com.raku.smsrelay.ui
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -10,11 +9,7 @@ import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
-import android.view.View
 import android.view.ViewConfiguration
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Checkable
 import android.widget.Switch
 import androidx.core.graphics.ColorUtils
 import kotlin.math.abs
@@ -28,21 +23,7 @@ class RelaySwitchView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
-) : View(context, attrs, defStyleAttr), Checkable {
-
-    fun interface OnCheckedChangeListener {
-        fun onCheckedChanged(buttonView: RelaySwitchView, isChecked: Boolean)
-    }
-
-    private var palette = RelayTokens.palette(context)
-    private var checked = false
-    private var listener: OnCheckedChangeListener? = null
-
-    private var thumbProgress = 0f
-    private var pressProgress = 0f
-    private var thumbAnimator: ValueAnimator? = null
-    private var pressAnimator: ValueAnimator? = null
-
+) : RelayCheckableView(context, attrs, defStyleAttr, Switch::class.java.name, switchStyle = true) {
     private var downX = 0f
     private var downY = 0f
     private var startProgress = 0f
@@ -61,50 +42,6 @@ class RelaySwitchView @JvmOverloads constructor(
 
     private val trackRect = RectF()
 
-    init {
-        isClickable = true
-        isFocusable = true
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
-    }
-
-    fun applyPalette(newPalette: RelayPalette) {
-        palette = newPalette
-        invalidate()
-    }
-
-    fun setOnCheckedChangeListener(listener: OnCheckedChangeListener?) {
-        this.listener = listener
-    }
-
-    override fun isChecked(): Boolean = checked
-
-    override fun setChecked(checked: Boolean) {
-        setChecked(checked, animate = false, notify = false)
-    }
-
-    fun setChecked(checked: Boolean, animate: Boolean, notify: Boolean = true) {
-        val changed = this.checked != checked
-        this.checked = checked
-        val target = if (checked) 1f else 0f
-        if (animate && isAttachedToWindow && !RelayMotion.isReduceMotionEnabled(context)) {
-            animateThumbTo(target)
-        } else {
-            thumbAnimator?.cancel()
-            thumbProgress = target
-            invalidate()
-        }
-        if (changed) {
-            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-            if (notify) {
-                listener?.onCheckedChanged(this, checked)
-            }
-        }
-    }
-
-    override fun toggle() {
-        setChecked(!checked, animate = true, notify = true)
-    }
-
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredW = context.dp(VIEW_WIDTH_DP)
         val desiredH = context.dp(VIEW_HEIGHT_DP)
@@ -118,103 +55,97 @@ class RelaySwitchView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                startProgress = thumbProgress
-                dragging = false
-                cancelledTouch = false
-                crossedMidpointOnDrag = thumbProgress >= HALF
-                velocityTracker?.recycle()
-                velocityTracker = VelocityTracker.obtain()?.apply { addMovement(event) }
-                animatePressTo(1f, PRESS_IN_DURATION_MS)
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (cancelledTouch) return false
-                velocityTracker?.addMovement(event)
-                val dx = event.x - downX
-                val dy = event.y - downY
-                if (!dragging && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                    cancelledTouch = true
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    recycleVelocity()
-                    animatePressTo(0f, PRESS_OUT_DURATION_MS)
-                    animateThumbTo(if (checked) 1f else 0f)
-                    return false
-                }
-                if (!dragging && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
-                    dragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                if (dragging) {
-                    val dir = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
-                    val travelPx = context.dpF(TRAVEL_DP)
-                    val next = (startProgress + (dx * dir) / travelPx).coerceIn(0f, 1f)
-                    thumbProgress = next
-                    val nowPast = next >= HALF
-                    if (nowPast != crossedMidpointOnDrag) {
-                        crossedMidpointOnDrag = nowPast
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
-                    invalidate()
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                val wasDragging = dragging
-                dragging = false
-                parent?.requestDisallowInterceptTouchEvent(false)
-                velocityTracker?.addMovement(event)
-                velocityTracker?.computeCurrentVelocity(1)
-                val vxPerMs = (velocityTracker?.xVelocity ?: 0f) / resources.displayMetrics.density
-                recycleVelocity()
-
-                animatePressTo(0f, PRESS_OUT_DURATION_MS)
-                if (cancelledTouch) {
-                    cancelledTouch = false
-                    animateThumbTo(if (checked) 1f else 0f)
-                    return true
-                }
-                val dir = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
-                val effectiveVelocity = vxPerMs * dir
-                val finalState = when {
-                    wasDragging && abs(effectiveVelocity) >= FLICK_SPEED_DP_PER_MS -> effectiveVelocity > 0f
-                    wasDragging -> thumbProgress >= HALF
-                    else -> !checked
-                }
-                performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                setChecked(finalState, animate = true, notify = true)
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                dragging = false
-                cancelledTouch = false
-                recycleVelocity()
-                parent?.requestDisallowInterceptTouchEvent(false)
-                animatePressTo(0f, PRESS_OUT_DURATION_MS)
-                animateThumbTo(if (checked) 1f else 0f)
-                return true
-            }
+            MotionEvent.ACTION_DOWN -> beginGesture(event)
+            MotionEvent.ACTION_MOVE -> return moveGesture(event)
+            MotionEvent.ACTION_UP -> finishGesture(event)
+            MotionEvent.ACTION_CANCEL -> cancelGesture()
+            else -> return super.onTouchEvent(event)
         }
-        return super.onTouchEvent(event)
+        return true
+    }
+
+    private fun beginGesture(event: MotionEvent) {
+        downX = event.x
+        downY = event.y
+        startProgress = progress.value
+        dragging = false
+        cancelledTouch = false
+        crossedMidpointOnDrag = progress.value >= HALF
+        velocityTracker?.recycle()
+        velocityTracker = VelocityTracker.obtain()?.apply { addMovement(event) }
+        halo.animate(1f, PRESS_IN_DURATION_MS)
+    }
+
+    private fun moveGesture(event: MotionEvent): Boolean {
+        if (cancelledTouch) return false
+        velocityTracker?.addMovement(event)
+        val dx = event.x - downX
+        val dy = event.y - downY
+        if (!dragging && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
+            cancelledTouch = true
+            parent?.requestDisallowInterceptTouchEvent(false)
+            recycleVelocity()
+            halo.animate(0f, PRESS_OUT_DURATION_MS)
+            setChecked(isChecked, animate = true, notify = false)
+            return false
+        }
+        if (!dragging && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+            dragging = true
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        if (dragging) {
+            val dir = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
+            val travelPx = context.dpF(TRAVEL_DP)
+            val next = (startProgress + (dx * dir) / travelPx).coerceIn(0f, 1f)
+            progress.snapTo(next)
+            val nowPast = next >= HALF
+            if (nowPast != crossedMidpointOnDrag) {
+                crossedMidpointOnDrag = nowPast
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+            invalidate()
+        }
+        return true
+    }
+
+    private fun finishGesture(event: MotionEvent) {
+        val wasDragging = dragging
+        dragging = false
+        parent?.requestDisallowInterceptTouchEvent(false)
+        velocityTracker?.addMovement(event)
+        velocityTracker?.computeCurrentVelocity(1)
+        val vxPerMs = (velocityTracker?.xVelocity ?: 0f) / resources.displayMetrics.density
+        recycleVelocity()
+
+        halo.animate(0f, PRESS_OUT_DURATION_MS)
+        if (cancelledTouch) {
+            cancelledTouch = false
+            setChecked(isChecked, animate = true, notify = false)
+            return
+        }
+        val dir = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
+        val effectiveVelocity = vxPerMs * dir
+        val finalState = when {
+            wasDragging && abs(effectiveVelocity) >= FLICK_SPEED_DP_PER_MS -> effectiveVelocity > 0f
+            wasDragging -> progress.value >= HALF
+            else -> !isChecked
+        }
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        if (wasDragging) setChecked(finalState, animate = true) else performClick()
+    }
+
+    private fun cancelGesture() {
+        dragging = false
+        cancelledTouch = false
+        recycleVelocity()
+        parent?.requestDisallowInterceptTouchEvent(false)
+        halo.animate(0f, PRESS_OUT_DURATION_MS)
+        setChecked(isChecked, animate = true, notify = false)
     }
 
     private fun recycleVelocity() {
         velocityTracker?.recycle()
         velocityTracker = null
-    }
-
-    override fun performClick(): Boolean {
-        toggle()
-        return super.performClick()
-    }
-
-    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-        super.onInitializeAccessibilityNodeInfo(info)
-        info.className = Switch::class.java.name
-        info.isCheckable = true
-        info.isChecked = checked
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -232,7 +163,7 @@ class RelaySwitchView @JvmOverloads constructor(
         val trackRadius = trackH / 2f
         trackRect.set(trackLeft, trackTop, trackLeft + trackW, trackTop + trackH)
 
-        val p = thumbProgress.coerceIn(0f, 1f)
+        val p = progress.value.coerceIn(0f, 1f)
         val enabledTrackColor = ColorUtils.blendARGB(palette.surfaceContainerHighest, palette.primary, p)
         trackPaint.color = if (isEnabled) {
             enabledTrackColor
@@ -271,13 +202,13 @@ class RelaySwitchView @JvmOverloads constructor(
         val thumbCy = trackTop + trackH / 2f
 
         val baseDiameterDp = THUMB_UNCHECKED_DP + (THUMB_CHECKED_DP - THUMB_UNCHECKED_DP) * p
-        val diameterDp = baseDiameterDp + (THUMB_PRESSED_DP - baseDiameterDp) * pressProgress
+        val diameterDp = baseDiameterDp + (THUMB_PRESSED_DP - baseDiameterDp) * halo.value
         val thumbRadius = context.dpF(diameterDp) / 2f
 
         // M3 circular state layer halo (40dp) on press
-        if (pressProgress > HALO_EPSILON && isEnabled) {
+        if (halo.value > HALO_EPSILON && isEnabled) {
             val haloBase = if (p >= HALF) palette.primary else palette.label
-            val haloAlpha = (HALO_MAX_ALPHA * pressProgress).toInt().coerceIn(0, ALPHA_MAX)
+            val haloAlpha = (HALO_MAX_ALPHA * halo.value).toInt().coerceIn(0, ALPHA_MAX)
             stateLayerPaint.color = ColorUtils.setAlphaComponent(haloBase, haloAlpha)
             val haloRadius = context.dpF(RelayTokens.STATE_LAYER_SIZE_DP) / 2f
             canvas.drawCircle(thumbCx, thumbCy, haloRadius, stateLayerPaint)
@@ -290,56 +221,10 @@ class RelaySwitchView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        thumbAnimator?.cancel()
-        pressAnimator?.cancel()
-        thumbAnimator = null
-        pressAnimator = null
         recycleVelocity()
-        thumbProgress = if (checked) 1f else 0f
-        pressProgress = 0f
         dragging = false
         isPressed = false
         super.onDetachedFromWindow()
-    }
-
-    private fun animateThumbTo(target: Float) {
-        thumbAnimator?.cancel()
-        if (RelayMotion.isReduceMotionEnabled(context)) {
-            thumbProgress = target
-            invalidate()
-            return
-        }
-        thumbAnimator = ValueAnimator.ofFloat(thumbProgress, target).apply {
-            duration = RelayMotion.SHORT_4_MS
-            interpolator = RelayMotion.emphasizedDecelerate
-            addUpdateListener {
-                thumbProgress = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
-    }
-
-    private fun animatePressTo(target: Float, durationMs: Long) {
-        pressAnimator?.cancel()
-        if (RelayMotion.isReduceMotionEnabled(context)) {
-            pressProgress = 0f
-            invalidate()
-            return
-        }
-        pressAnimator = ValueAnimator.ofFloat(pressProgress, target).apply {
-            duration = durationMs
-            interpolator = if (target > HALF) {
-                RelayMotion.standardDecelerate
-            } else {
-                RelayMotion.standardAccelerate
-            }
-            addUpdateListener {
-                pressProgress = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
     }
 
     companion object {

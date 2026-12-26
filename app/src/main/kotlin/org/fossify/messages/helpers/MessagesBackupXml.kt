@@ -6,19 +6,9 @@ import org.fossify.messages.models.MmsPart
 import org.fossify.messages.models.SmsBackup
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
-import java.io.BufferedInputStream
 
-internal fun BufferedInputStream.hasXmlBackupPrefix(): Boolean {
-    mark(3)
-    val first = read()
-    val second = read()
-    val third = read()
-    if (first == 0xFE && second == 0xFF || first == 0xFF && second == 0xFE) return true
-    if (first != 0xEF || second != 0xBB || third != 0xBF) reset()
-    var token = read()
-    while (token >= 0 && token.toChar().isWhitespace()) token = read()
-    return token == '<'.code
-}
+private const val MMS_UTF8_CHARSET = 106
+private const val MILLIS_TIMESTAMP_THRESHOLD = 100_000_000_000L
 
 internal fun XmlPullParser.visitBackupEntries(visit: XmlPullParser.() -> Unit) {
     nextTag()
@@ -52,7 +42,7 @@ internal fun XmlPullParser.readBackupSms(): SmsBackup {
 internal fun XmlPullParser.readBackupMms(): MmsBackup {
     fun dateInSeconds(name: String, default: Long): Long {
         val time = attribute(name)?.toLong() ?: default
-        return if (time >= 100_000_000_000L) time / 1000 else time
+        return if (time >= MILLIS_TIMESTAMP_THRESHOLD) time / 1000 else time
     }
     val parts = mutableListOf<MmsPart>()
     val addresses = mutableListOf<MmsAddress>()
@@ -77,21 +67,35 @@ internal fun XmlPullParser.readBackupMms(): MmsBackup {
         addresses = addresses,
         parts = parts,
     )
+    readMmsChildren(parts, addresses)
+    return backup
+}
+
+private fun XmlPullParser.readMmsChildren(parts: MutableList<MmsPart>, addresses: MutableList<MmsAddress>) {
     val messageDepth = depth
     var container = ""
     while (next() != XmlPullParser.END_DOCUMENT) {
-        if (eventType == XmlPullParser.END_TAG && depth == messageDepth) return backup
+        if (eventType == XmlPullParser.END_TAG && depth == messageDepth) return
         if (eventType != XmlPullParser.START_TAG) continue
         if (depth == messageDepth + 1) container = name
-        if (depth != messageDepth + 2) continue
-        when {
-            container == "parts" && name == "part" -> parts += readBackupPart()
-            (container == "addrs" || container == "addresses") && (name == "addr" || name == "address") ->
-                addresses += MmsAddress(requireNotNull(attribute("address")), integer("type"), integer("charset", 106))
+        if (depth == messageDepth + 2) {
+            when {
+                container == "parts" && name == "part" -> parts += readBackupPart()
+                isAddressElement(container) -> addresses += readMmsAddress()
+            }
         }
     }
     throw XmlPullParserException("Incomplete MMS backup entry")
 }
+
+private fun XmlPullParser.isAddressElement(container: String): Boolean {
+    val addresses = container == "addrs" || container == "addresses"
+    return addresses && (name == "addr" || name == "address")
+}
+
+private fun XmlPullParser.readMmsAddress() = MmsAddress(
+    requireNotNull(attribute("address")), integer("type"), integer("charset", MMS_UTF8_CHARSET),
+)
 
 private fun XmlPullParser.readBackupPart() = MmsPart(
     contentDisposition = attribute("cd"),

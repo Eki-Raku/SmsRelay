@@ -67,6 +67,8 @@ data class Message(
     }
 }
 
+private const val TIMESTAMP_TOLERANCE_SECONDS = 60
+
 data class MessageIdentity(val id: Long, val isMms: Boolean, val isScheduled: Boolean = false)
 
 
@@ -74,4 +76,4 @@ internal fun Message.groupedWith(other: Message?): Boolean = other != null &&
     !isScheduled && !other.isScheduled &&
     isReceivedMessage() == other.isReceivedMessage() &&
     (!isReceivedMessage() || senderPhoneNumber.equals(other.senderPhoneNumber, ignoreCase = true)) &&
-    kotlin.math.abs(date.toLong() - other.date) <= 60
+    kotlin.math.abs(date.toLong() - other.date) <= TIMESTAMP_TOLERANCE_SECONDS

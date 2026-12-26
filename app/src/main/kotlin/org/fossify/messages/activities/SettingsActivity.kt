@@ -382,7 +382,6 @@ class SettingsActivity : SimpleActivity() {
 
     private fun updateRecycleBinButtons() = binding.apply {
         settingsEmptyRecycleBinHolder.beVisibleIf(config.useRecycleBin)
-        settingsEmptyRecycleBinDivider.beVisibleIf(config.useRecycleBin)
     }
 
     private fun setupEmptyRecycleBin() = binding.apply {

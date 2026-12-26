@@ -77,17 +77,13 @@ internal fun claimScheduledSend(
     if (!manual && plan.millis() > System.currentTimeMillis()) return null
     if (plan.type != Sms.MESSAGE_TYPE_QUEUED && !(manual && plan.type == Sms.MESSAGE_TYPE_FAILED)) return null
     if (inFlightScheduledTokens.putIfAbsent(plan.id, token) != null) return null
-    val claimed = try {
-        markOutbox(plan) == 1
-    } catch (error: Throwable) {
-        inFlightScheduledTokens.remove(plan.id, token)
-        throw error
+    var claimed = false
+    try {
+        claimed = markOutbox(plan) == 1
+        plan.takeIf { claimed }
+    } finally {
+        if (!claimed) inFlightScheduledTokens.remove(plan.id, token)
     }
-    if (!claimed) {
-        inFlightScheduledTokens.remove(plan.id, token)
-        return null
-    }
-    plan
 }
 
 fun Context.submitScheduledMessage(message: Message, manual: Boolean, confirmedSim: Int? = null): Boolean =
@@ -108,10 +104,11 @@ internal fun Context.submitScheduledMessage(
         },
     ) ?: return false
     try {
-        try {
+        runCatching {
             val addresses = current.participants.getAddresses()
             val subscriptionId = confirmedSim ?: current.subscriptionId
-            if (current.threadId > 0L && conversationsDB.getConversationWithThreadId(current.threadId)?.isScheduled != true &&
+            if (current.threadId > 0L &&
+                conversationsDB.getConversationWithThreadId(current.threadId)?.isScheduled != true &&
                 messagesDB.getSmsGroupForSchedule(current.id) == null
             ) {
                 val currentRecipients = resolveThreadRecipients(current.threadId)
@@ -124,17 +121,19 @@ internal fun Context.submitScheduledMessage(
                 current.body, addresses, subscriptionId,
                 current.attachment?.attachments.orEmpty(), scheduledId = current.id, scheduledAsMms = current.isMMS,
             )
-        } catch (error: Exception) {
-            messagesDB.changeScheduledTypeByIdentity(current.id, current.isMMS, current.date, Sms.MESSAGE_TYPE_OUTBOX, Sms.MESSAGE_TYPE_FAILED)
+        }.onFailure {
+            messagesDB.changeScheduledTypeByIdentity(
+                current.id, current.isMMS, current.date, Sms.MESSAGE_TYPE_OUTBOX, Sms.MESSAGE_TYPE_FAILED,
+            )
             refreshMessages()
             refreshConversations()
-            throw error
-        }
+        }.getOrThrow()
         synchronized(scheduleMutationLock) {
             val currentThread = messagesDB.getScheduledMessagesById(current.id).singleOrNull()?.threadId
             messagesDB.deleteScheduled(current.id)
             cancelScheduleSendPendingIntent(current.id)
-            if (currentThread != null && conversationsDB.getConversationWithThreadId(currentThread)?.isScheduled == true &&
+            if (currentThread != null &&
+                conversationsDB.getConversationWithThreadId(currentThread)?.isScheduled == true &&
                 messagesDB.getScheduledThreadMessages(currentThread).isEmpty()) {
                 conversationsDB.deleteThreadId(currentThread)
             }

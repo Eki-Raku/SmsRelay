@@ -67,7 +67,7 @@ class NotificationHelper(private val context: Context) {
                 context,
                 notificationId,
                 contentIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
         val markAsReadIntent = Intent(context, MarkAsReadReceiver::class.java).apply {
@@ -95,46 +95,11 @@ class NotificationHelper(private val context: Context) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-        var replyAction: NotificationCompat.Action? = null
         val isNoReplySms = isShortCodeWithLetters(address)
-        if (!isNoReplySms) {
-            val replyLabel = context.getString(R.string.reply)
-            val reply = context.resolveNotificationReply(threadId, messageId, isMms, address, subscriptionId)
-            if (reply == null) {
-                replyAction = NotificationCompat.Action.Builder(
-                    R.drawable.ic_send_vector, context.getString(R.string.relay_open_conversation), contentPendingIntent
-                ).build()
-            } else {
-                val remoteInput = RemoteInput.Builder(REPLY).setLabel(replyLabel).build()
-                val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
-                    data = "smsrelay:reply/$threadId/${if (isMms) "mms" else "sms"}/$messageId".toUri()
-                    putExtra(THREAD_ID, threadId)
-                    putExtra(THREAD_NUMBER, address)
-                    putExtra(MESSAGE_ID, messageId)
-                    putExtra(IS_MMS, isMms)
-                    putExtra(SendStatusReceiver.EXTRA_SUB_ID, subscriptionId)
-                    putStringArrayListExtra(DirectReplyReceiver.EXTRA_PEERS, ArrayList(reply.addresses))
-                    putExtra(DirectReplyReceiver.EXTRA_REPLY_SIM, reply.subscriptionId)
-                }
-                val replyPendingIntent = PendingIntent.getBroadcast(
-                    context, notificationId, replyIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-                )
-                replyAction = NotificationCompat.Action.Builder(
-                    R.drawable.ic_send_vector, replyLabel, replyPendingIntent
-                ).addRemoteInput(remoteInput).build()
-            }
-        }
-
-        val largeIcon = bitmap ?: if (sender != null) {
-            SimpleContactsHelper(context).getContactLetterIcon(sender)
-        } else {
-            null
-        }
         val builder = NotificationCompat.Builder(context, notificationChannelId).apply {
             when (context.config.lockScreenVisibilitySetting) {
                 LOCK_SCREEN_SENDER_MESSAGE -> {
-                    setLargeIcon(largeIcon)
+                    setLargeIcon(notificationIcon(bitmap, sender))
                     setStyle(getMessagesStyle(address, body, notificationId, sender))
                 }
 
@@ -155,8 +120,8 @@ class NotificationHelper(private val context: Context) {
             setSound(soundUri, AudioManager.STREAM_NOTIFICATION)
         }
 
-        if (replyAction != null && context.config.lockScreenVisibilitySetting == LOCK_SCREEN_SENDER_MESSAGE) {
-            builder.addAction(replyAction)
+        if (!isNoReplySms && context.config.lockScreenVisibilitySetting == LOCK_SCREEN_SENDER_MESSAGE) {
+            builder.addAction(replyAction(threadId, messageId, isMms, address, subscriptionId, contentPendingIntent))
         }
 
         builder.addAction(
@@ -173,6 +138,13 @@ class NotificationHelper(private val context: Context) {
             ).setChannelId(notificationChannelId)
         }
 
+        publishNotification(threadId, notificationId, builder)
+    }
+
+    private fun notificationIcon(bitmap: Bitmap?, sender: String?): Bitmap? =
+        bitmap ?: sender?.let { SimpleContactsHelper(context).getContactLetterIcon(it) }
+
+    private fun publishNotification(threadId: Long, notificationId: Int, builder: NotificationCompat.Builder) {
         var shortcut = context.shortcutHelper.getShortcut(threadId)
         if (shortcut == null) {
             ensureBackgroundThread {
@@ -188,6 +160,40 @@ class NotificationHelper(private val context: Context) {
                 context.shortcutHelper.reportReceiveMessageUsage(threadId)
             }
         }
+    }
+
+    private fun replyAction(
+        threadId: Long,
+        messageId: Long,
+        isMms: Boolean,
+        address: String,
+        subscriptionId: Int,
+        contentPendingIntent: PendingIntent,
+    ): NotificationCompat.Action {
+        val reply = context.resolveNotificationReply(threadId, messageId, isMms, address, subscriptionId)
+            ?: return NotificationCompat.Action.Builder(
+                R.drawable.ic_send_vector, context.getString(R.string.relay_open_conversation), contentPendingIntent,
+            ).build()
+        val notificationId = threadId.hashCode()
+        val replyLabel = context.getString(R.string.reply)
+        val remoteInput = RemoteInput.Builder(REPLY).setLabel(replyLabel).build()
+        val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
+            data = "smsrelay:reply/$threadId/${if (isMms) "mms" else "sms"}/$messageId".toUri()
+            putExtra(THREAD_ID, threadId)
+            putExtra(THREAD_NUMBER, address)
+            putExtra(MESSAGE_ID, messageId)
+            putExtra(IS_MMS, isMms)
+            putExtra(SendStatusReceiver.EXTRA_SUB_ID, subscriptionId)
+            putStringArrayListExtra(DirectReplyReceiver.EXTRA_PEERS, ArrayList(reply.addresses))
+            putExtra(DirectReplyReceiver.EXTRA_REPLY_SIM, reply.subscriptionId)
+        }
+        val replyPendingIntent = PendingIntent.getBroadcast(
+            context, notificationId, replyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        return NotificationCompat.Action.Builder(
+            R.drawable.ic_send_vector, replyLabel, replyPendingIntent
+        ).addRemoteInput(remoteInput).build()
     }
 
     @SuppressLint("NewApi")

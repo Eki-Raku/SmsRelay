@@ -94,14 +94,13 @@ private fun collectHistoryCandidates(
     while (candidates.size < limit) {
         val previousCutoff = cutoff
         val rows = readBatch(source, cutoff, limit)
-        for (row in rows) {
+        val iterator = rows.iterator()
+        while (candidates.size < limit && iterator.hasNext()) {
+            val row = iterator.next()
             if (cutoff?.isAfter(row.key) == false) continue
             val before = cutoff
             cutoff = row.key.cutoff()
-            if (row.message != null) {
-                candidates.add(HistoryCandidate(row, before))
-                if (candidates.size == limit) break
-            }
+            if (row.message != null) candidates.add(HistoryCandidate(row, before))
         }
         // If a provider ignores the range, stop when its cursor stops advancing.
         exhausted = cutoff == previousCutoff || (rows.size < limit && cutoff == rows.lastOrNull()?.key?.cutoff())

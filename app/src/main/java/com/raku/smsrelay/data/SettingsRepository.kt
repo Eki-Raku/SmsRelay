@@ -18,7 +18,23 @@ data class SmtpSettings(
     val recipientEmail: String,
     val hasAuthorizationCode: Boolean,
     val version: Long = 1,
-)
+    val forwardCodes: Boolean = true,
+    val retainFrom: Long = 1,
+) {
+    // A route revision is independent of the randomized Keystore ciphertext.
+    fun withRoute(active: Boolean, sender: String, recipient: String, codes: Boolean): SmtpSettings {
+        val changed = enabled != active || senderEmail != sender || recipientEmail != recipient
+        val revision = if (changed) version + 1 else version
+        return copy(
+            enabled = active,
+            senderEmail = sender,
+            recipientEmail = recipient,
+            forwardCodes = codes,
+            version = revision,
+            retainFrom = if (enabled && active) retainFrom else revision,
+        )
+    }
+}
 
 val SmtpSettings.canEnableForwarding: Boolean
     get() = SmtpConfig.normalizeQqEmail(senderEmail) != null &&
@@ -70,15 +86,18 @@ class SettingsRepository(context: Context) {
         senderEmail: String,
         recipientEmail: String,
         newAuthorizationCode: String?,
+        forwardCodes: Boolean,
     ) = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val sender = SmtpConfig.normalizeQqEmail(senderEmail).orEmpty()
             val recipient = SmtpConfig.normalizeRecipientEmail(recipientEmail).orEmpty()
+            require(senderEmail.isBlank() || sender.isNotEmpty())
+            require(recipientEmail.isBlank() || recipient.isNotEmpty())
             val payload = SmtpSettingsPolicy.authorizationCodeUpdate(newAuthorizationCode.orEmpty())
                 ?.let(credentialStore::encrypt)
                 ?: if (SmtpSettingsPolicy.canReuseCode(mutableSettings.value, sender)) encryptedPayload() else null
             check(!enabled || (sender.isNotBlank() && recipient.isNotBlank() && payload != null))
-            updateConfiguration(enabled, sender, recipient, payload)
+            updateConfiguration(enabled, sender, recipient, payload, forwardCodes)
         }
     }
 
@@ -89,20 +108,21 @@ class SettingsRepository(context: Context) {
         }
     }
 
-    private fun updateConfiguration(enabled: Boolean, sender: String, recipient: String, payload: String?) {
+    private fun updateConfiguration(
+        enabled: Boolean,
+        sender: String,
+        recipient: String,
+        payload: String?,
+        codes: Boolean = mutableSettings.value.forwardCodes,
+    ) {
         val old = mutableSettings.value
-        val changed = old.enabled != enabled || old.senderEmail != sender ||
-            old.recipientEmail != recipient || encryptedPayload() != payload
+        val next = old.withRoute(enabled, sender, recipient, codes)
         val beforePayload = preferences.getString(KEY_CREDENTIAL, null)
         val beforeMigrated = preferences.getBoolean(KEY_CREDENTIAL_MIGRATED, false)
-        val commit = preferences.edit().writeConfiguration(
-            enabled, sender, recipient, if (changed) old.version + 1 else old.version, true, payload,
-        ).commit()
-        if (!commit) {
-            // SharedPreferences updates its process cache even when the disk commit fails.
-            preferences.edit().writeConfiguration(
-                old.enabled, old.senderEmail, old.recipientEmail, old.version, beforeMigrated, beforePayload,
-            ).commit()
+        if (!preferences.edit().writeConfiguration(next, true, payload).commit()) {
+            // A failed disk commit still changes the process cache.
+            val rollback = preferences.edit().writeConfiguration(old, beforeMigrated, beforePayload)
+            check(rollback.commit()) { "Could not restore SMTP settings after a failed write" }
             error("Unable to persist SMTP settings")
         }
         mutableSettings.value = loadSettings()
@@ -110,17 +130,21 @@ class SettingsRepository(context: Context) {
     }
 
     private fun SharedPreferences.Editor.writeConfiguration(
-        enabled: Boolean, sender: String, recipient: String, version: Long, migrated: Boolean, payload: String?,
-    ) = putBoolean(KEY_ENABLED, enabled)
-        .putString(KEY_SENDER_EMAIL, sender)
-        .putString(KEY_RECIPIENT_EMAIL, recipient)
-        .putLong(KEY_VERSION, version)
+        settings: SmtpSettings,
+        migrated: Boolean,
+        payload: String?,
+    ) = putBoolean(KEY_ENABLED, settings.enabled)
+        .putBoolean(KEY_FORWARD_CODES, settings.forwardCodes)
+        .putLong(KEY_RETAIN_FROM, settings.retainFrom)
+        .putString(KEY_SENDER_EMAIL, settings.senderEmail)
+        .putString(KEY_RECIPIENT_EMAIL, settings.recipientEmail)
+        .putLong(KEY_VERSION, settings.version)
         .putBoolean(KEY_CREDENTIAL_MIGRATED, migrated)
         .putString(KEY_CREDENTIAL, payload)
 
-    fun maySubmit(version: Long): Boolean = synchronized(lock) {
+    fun maySubmit(message: ForwardMessageEntity): Boolean = synchronized(lock) {
         val settings = mutableSettings.value
-        settings.enabled && settings.version == version
+        settings.enabled && settings.version == message.configVersion && !settings.filters(message)
     }
 
     private fun loadSettings(): SmtpSettings {
@@ -131,11 +155,15 @@ class SettingsRepository(context: Context) {
             recipientEmail = preferences.getString(KEY_RECIPIENT_EMAIL, null) ?: legacyEmail,
             hasAuthorizationCode = encryptedPayload() != null,
             version = preferences.getLong(KEY_VERSION, 1),
+            forwardCodes = preferences.getBoolean(KEY_FORWARD_CODES, true),
+            retainFrom = preferences.getLong(KEY_RETAIN_FROM, preferences.getLong(KEY_VERSION, 1)),
         )
     }
 
     private companion object {
         const val PREFERENCES_NAME = "smtp-settings-v1"
+        const val KEY_FORWARD_CODES = "forward-verification-codes"
+        const val KEY_RETAIN_FROM = "retained-route-minimum"
         const val KEY_VERSION = "forwarding-version"
         const val KEY_CREDENTIAL = "encrypted-smtp-authorization-code"
         const val KEY_CREDENTIAL_MIGRATED = "credential-migrated"

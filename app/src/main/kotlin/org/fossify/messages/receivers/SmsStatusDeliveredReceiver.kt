@@ -12,6 +12,13 @@ import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.extensions.messagingUtils
 import org.fossify.messages.helpers.refreshMessages
 
+private const val CDMA_ERROR_SHIFT = 24
+private const val CDMA_ERROR_MASK = 0x03
+private const val CDMA_STATUS_SHIFT = 16
+private const val CDMA_STATUS_MASK = 0x3f
+private const val CDMA_DELIVERED = 0x02
+private const val CDMA_PERMANENT_FAILURE = 3
+
 /** Handles updating databases and states when a sent SMS message is delivered. */
 class SmsStatusDeliveredReceiver : SendStatusReceiver() {
 
@@ -20,37 +27,8 @@ class SmsStatusDeliveredReceiver : SendStatusReceiver() {
         val messageId = messageUri.lastPathSegment?.toLongOrNull() ?: return
         val smsMessage = context.messagingUtils.getSmsMessageFromDeliveryReport(intent) ?: return
 
-        var status: Int
-        try {
-            val format = intent.getStringExtra("format")
-            status = smsMessage.status
-            // Simple matching up CDMA status with GSM status.
-            if ("3gpp2" == format) {
-                val errorClass = status shr 24 and 0x03
-                val statusCode = status shr 16 and 0x3f
-                status = when (errorClass) {
-                    0 -> {
-                        if (statusCode == 0x02 /*STATUS_DELIVERED*/) {
-                            Sms.STATUS_COMPLETE
-                        } else {
-                            Sms.STATUS_PENDING
-                        }
-                    }
-
-                    2 -> {
-                        // TODO: Need to check whether SC still trying to deliver the SMS to destination and will send the report again?
-                        Sms.STATUS_PENDING
-                    }
-
-                    3 -> {
-                        Sms.STATUS_FAILED
-                    }
-
-                    else -> {
-                        Sms.STATUS_PENDING
-                    }
-                }
-            }
+        val status = try {
+            deliveryStatus(intent.getStringExtra("format"), smsMessage.status)
         } catch (e: NullPointerException) {
             // Sometimes, SmsMessage.mWrappedSmsMessage is null causing NPE when we access
             // the methods on it although the SmsMessage itself is not null.
@@ -72,6 +50,17 @@ class SmsStatusDeliveredReceiver : SendStatusReceiver() {
             if (!SmsSendReceipts.isCurrent(context, messageId, token)) return
             updateSmsStatusAndDateSent(context, messageUri, status, System.currentTimeMillis())
             if (status != Sms.STATUS_NONE) dao.updateStatus(messageId, status)
+        }
+    }
+
+    private fun deliveryStatus(format: String?, status: Int): Int {
+        if (format != "3gpp2") return status
+        val errorClass = status shr CDMA_ERROR_SHIFT and CDMA_ERROR_MASK
+        val code = status shr CDMA_STATUS_SHIFT and CDMA_STATUS_MASK
+        return when {
+            errorClass == 0 && code == CDMA_DELIVERED -> Sms.STATUS_COMPLETE
+            errorClass == CDMA_PERMANENT_FAILURE -> Sms.STATUS_FAILED
+            else -> Sms.STATUS_PENDING
         }
     }
 
